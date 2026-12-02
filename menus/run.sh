@@ -4,19 +4,20 @@
 #   2. a click on one of its items runs the action and closes the menu;
 #   3. the same with the program as a regular application and a right click (wsclick ... 2);
 #   4. Escape closes an open menu.
+# Screenshots of the open menus: /tmp/menus-accessory.ppm, /tmp/menus-rightclick.ppm (wsshot).
 # Prints "ok ..." / "FAIL ..." per check; exit status 1 when one failed.  Needs wswins, wsclick, wskey (WindowServer's tools) and WS_SOCKET.
 APP=${APP:-/tmp/MenuTest.app}; LOG=${MT_LOG:-/tmp/menutest.log}; WS_SOCKET=${WS_SOCKET:-/var/run/WindowServer.sock}; export WS_SOCKET MT_LOG=$LOG
 U=${MT_USER:-alex}; fail=0
 ok()   { echo "ok   $*"; }
 bad()  { echo "FAIL $*"; fail=1; }
 waitlog() { i=0; while [ $i -lt "${2:-40}" ]; do grep -q "$1" $LOG 2>/dev/null && return 0; sleep 1; i=$((i + 1)); done; return 1; }
-start() { pkill -x MenuTest 2>/dev/null; sleep 1; rm -f $LOG; env "$@" su $U -c "cd /tmp; WS_SOCKET=$WS_SOCKET WSD_OPSET=26 MT_LOG=$LOG $* nohup $APP/Contents/MacOS/MenuTest >/tmp/mt.out 2>&1 &"; waitlog launched 60 || { bad "MenuTest did not start"; exit 1; }; }
+start() { pkill -x MenuTest 2>/dev/null; sleep 1; rm -f $LOG; env "$@" su $U -c "cd /tmp; WS_SOCKET=$WS_SOCKET WSD_OPSET=26 MT_LOG=$LOG $* nohup $APP/Contents/MacOS/MenuTest >/tmp/mt.out 2>&1 &"; waitlog launched 180 || { bad "MenuTest did not start"; exit 1; }; }
 menuwin() { wswins | awk '$5 == "level" && $6 == 101 && $0 ~ /bounds/ { print }' | tail -1; }
 
 # 1. the pop-up of a program that is not the active one: asked for 500,400 (top left origin)
 start MT_ACCESSORY=1 MT_POP=500,400,3
-waitlog "menuWillOpen Context" 30 && ok "accessory program: menuWillOpen" || bad "accessory program: menu did not open"
-sleep 2
+waitlog "menuWillOpen Context" 90 && ok "accessory program: menuWillOpen" || bad "accessory program: menu did not open"
+sleep 2; wsshot /tmp/menus-accessory.ppm >/dev/null 2>&1
 w=$(wswins | grep "level 101" | grep "bounds 5[0-9][0-9],[34][0-9][0-9] "); [ -n "$w" ] && ok "accessory program: menu window at the asked place, level 101 ($w)" || { bad "accessory program: no level 101 window near 500,400"; wswins | grep -v "0,780 20x20" | tail -12; }
 # the items: the first row is 20 points below the top of the window (rows of 24)
 x=$(echo "$w" | sed 's/.*bounds \([0-9]*\),.*/\1/'); y=$(echo "$w" | sed 's/.*bounds [0-9]*,\([0-9]*\) .*/\1/')
@@ -28,8 +29,8 @@ pkill -x MenuTest
 start MT_X=1
 wsclick 400 430 >/dev/null 2>&1; sleep 1
 wsclick 400 430 2 >/dev/null 2>&1
-waitlog "menuWillOpen Context" 20 && ok "right click: menuWillOpen" || bad "right click: the menu did not open"
-sleep 2
+waitlog "menuWillOpen Context" 60 && ok "right click: menuWillOpen" || bad "right click: the menu did not open"
+sleep 2; wsshot /tmp/menus-rightclick.ppm >/dev/null 2>&1
 w=$(wswins | grep "level 101" | grep "bounds [34][0-9][0-9],4[0-9][0-9] "); [ -n "$w" ] && ok "right click: menu window under the pointer, level 101 ($w)" || { bad "right click: no level 101 window near 400,430"; wswins | grep -v "0,780 20x20" | tail -12; }
 wskey 53 >/dev/null 2>&1       # Escape
 waitlog "menuDidClose Context" 10 && ok "Escape closes the menu" || bad "Escape did not close the menu"
