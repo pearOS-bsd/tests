@@ -47,6 +47,11 @@ extern NSApplication *NSApp;
 #include <time.h>
 #include <sys/time.h>
 
+/* the number of entries of this task's Mach port table (darwinator keeps 1024 per task: a task that leaks ports ends in a failed mach_port_allocate) */
+extern unsigned mach_task_self_;
+extern int mach_port_names(unsigned task, unsigned **names, unsigned *ncnt, unsigned **types, unsigned *tcnt);
+static unsigned port_count(void) { unsigned *n = NULL, *t = NULL, nc = 0, tc = 0; if (mach_port_names(mach_task_self_, &n, &nc, &t, &tc) != 0) return 0; return nc; }
+
 static void L(NSString *fmt, ...)
 {
 	va_list ap; va_start(ap, fmt); NSString *s = [[NSString alloc] initWithFormat: fmt arguments: ap]; va_end(ap);
@@ -68,7 +73,7 @@ static void L(NSString *fmt, ...)
 
 @interface ETApp : NSObject <NSToolbarDelegate> { NSSegmentedControl *tbSeg; NSSearchField *tbSearch; } @end
 @implementation ETApp
-- (void)tick: (id)t { L(@"tick mode %@ first responder %@", [[NSRunLoop currentRunLoop] currentMode], [[NSApp keyWindow] firstResponder]); }
+- (void)tick: (id)t { L(@"tick mode %@ ports %u first responder %@", [[NSRunLoop currentRunLoop] currentMode], port_count(), [[NSApp keyWindow] firstResponder]); }
 - (void)seg: (id)s { L(@"ACTION toolbar segmented selected %ld", (long)[s selectedSegment]); }
 - (void)search: (id)s { L(@"ACTION toolbar search '%@'", [s stringValue]); }
 - (void)slider: (id)s { L(@"ACTION slider %g", [s doubleValue]); }
@@ -116,11 +121,11 @@ static void L(NSString *fmt, ...)
 	NSTextField *tf = [[NSTextField alloc] initWithFrame: NSMakeRect(300, 20, 200, 24)]; tf.target = self; tf.action = @selector(text:); [v addSubview: tf];
 	w.contentView = v;
 	NSToolbar *tb = [[NSToolbar alloc] initWithIdentifier: @"EvtTest"]; tb.delegate = self; tb.displayMode = NSToolbarDisplayModeIconOnly; w.toolbar = tb;
-	[NSEvent addLocalMonitorForEventsMatchingMask: ~0ULL handler: ^NSEvent *(NSEvent *e) { if (e.type != 5 /* mouse moved */) L(@"event type %ld win %ld at %g,%g flags %#lx", (long)e.type, (long)e.windowNumber, e.locationInWindow.x, e.locationInWindow.y, (unsigned long)e.modifierFlags); return e; }];
+	[NSEvent addLocalMonitorForEventsMatchingMask: ~0ULL handler: ^NSEvent *(NSEvent *e) { if (e.type != 5 /* mouse moved */) L(@"event type %ld win %ld at %g,%g flags %#lx ports %u", (long)e.type, (long)e.windowNumber, e.locationInWindow.x, e.locationInWindow.y, (unsigned long)e.modifierFlags, port_count()); return e; }];
 	[w makeKeyAndOrderFront: nil];
 	if (getenv("ET_TICK")) [[NSRunLoop currentRunLoop] addTimer: [NSTimer timerWithTimeInterval: 1 target: self selector: @selector(tick:) userInfo: nil repeats: YES] forMode: NSRunLoopCommonModes];
 	[NSApp activateIgnoringOtherApps: YES];
-	L(@"launched");
+	L(@"launched ports %u", port_count());
 }
 @end
 
