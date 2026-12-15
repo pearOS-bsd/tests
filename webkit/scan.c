@@ -35,7 +35,7 @@ int main(int argc, char **argv)
 				uint64_t v = buf[k];
 
 				nwords++;
-				if (want ? v == want : ((v >> 56) == 0 && ((v >> 40) & 0xffff) != 0 && (v & 0xffffffffffULL) != 0 && (v & 0xffffffffffULL) < 0x30000000ULL))
+				if (want ? v == want : ((v >> 56) == 0 && ((v >> 40) & 0xffff) != 0 && (v & 0xffffffffffULL) != 0 && (v & 0xffffffffffULL) < 0x30000000ULL && ((v >> 40) & 0xffff) < 0x400))
 					if (nmatch++ < 40) printf("%#llx: %#llx\n", (unsigned long long)(a + k * 8), (unsigned long long)v);
 			}
 		}
