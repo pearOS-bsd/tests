@@ -43,6 +43,7 @@ int main(void)
 	for (int i = 0; i < 60; i++) runloop(*mode, 0.25, 0);
 	struct blk b = { dlsym(any, "_NSConcreteGlobalBlock"), 1 << 28, 0, js_done, &blk_desc };
 	m2(w, sel("evaluateJavaScript:completionHandler:"), m1(cls("NSString"), sel("stringWithUTF8String:"), "6*7"), &b);
+	m2(w, sel("evaluateJavaScript:completionHandler:"), m1(cls("NSString"), sel("stringWithUTF8String:"), "document.title + ':' + document.body.innerText + ':' + typeof fetch + ':' + [1,2,3].map(x => x * 2).join()"), &b);
 	for (int i = 0; i < 40; i++) runloop(*mode, 0.25, 0);
 	void *t = m0(w, sel("title")); P("title '%s' loading %d progress?\n", t ? (char *)m0(t, sel("UTF8String")) : "(nil)", (int)((long)m0(w, sel("isLoading")) & 1));
 	return 0;

@@ -27,7 +27,7 @@ What Apple's WebKit (from the cache disk) does on pearOS.  Analysis and results:
 
     D=/root/wkt/dout JOBS=/root/wkt/jobs sh wk.sh /root/wkt    # WKWebView + loadHTMLString + evaluateJavaScript with Apple's WebKit and its three XPC services
 
-* `wkview` now has a navigation delegate (a class made at run time) and evaluates `6*7` with a block made by hand: no SDK, no Objective-C compiler.  `wk.sh` runs the stack and checks the output; the same
+* `wkmac.m` is the same program for the Mac (`clang -fobjc-arc wkmac.m -framework Cocoa -framework WebKit`): the reference lines.  `wkview` now has a navigation delegate (a class made at run time) and evaluates `6*7` with a block made by hand: no SDK, no Objective-C compiler.  `wk.sh` runs the stack and checks the output; the same
   program written in Objective-C (WKNavigationDelegate, `evaluateJavaScript:`) prints the same lines on the Mac VM.
 * Needs on the VM: the files of `macdeps/framework-resources.sh` (XPC bundles, Resources, ShareKit's `SHKServicesOrder.plist`; `Resources` and `XPCServices` at the top of WebKit.framework and WebCore.framework
   as links or copies), `/usr/share/icu/icudt*.dat` (`macdeps/system-resources.sh`), and the three jobs of `d/darwin/webkit/launchd` with `@USER@` replaced.

@@ -15,6 +15,7 @@ c "loadHTMLString: returns a navigation" '^loadHTMLString -> 0x'
 c "the navigation commits (WebContent and Networking started and talked)" 'delegate: didCommitNavigation'
 c "the navigation finishes" 'delegate: didFinishNavigation'
 c "JavaScript 6*7 runs in the WebContent process" 'js result 42 error \(nil\)'
+c "the DOM is there: title, body text, fetch, an arrow function" 'js result pear:hello:function:2,4,6 error'
 c "the title of the page is read back" "^title 'pear' loading 0"
 if dmesg | grep -E "com.apple.WebKit.*died of signal" >/dev/null; then echo "FAIL a WebKit service died:"; dmesg | grep -E "com.apple.WebKit.*died of signal" | head -3; fail=$((fail + 1)); else echo "ok   no WebKit service died"; fi
 exit $fail
