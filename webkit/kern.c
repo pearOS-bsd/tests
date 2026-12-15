@@ -232,6 +232,45 @@ static void t_unwind(void)
 }
 
 /* an uncaught Objective-C exception (what WKWebView's ShareKit throws, with its resources missing): the personality routine of the frames is called through a slot of the cache's data: the program must end with SIGABRT, a slot that the kernel did not rebase gives a jump to a garbage address (SIGBUS) */
+/* csops: the entitlements of a program come from the LC_CODE_SIGNATURE of its executable, as in XNU.  A child runs a signed program of the cache (WebContent's executable); its blob is asked
+ * with a too small buffer (the 8 byte header and ERANGE), with the right size, and for the DER form.  This program (no signature) has none: ENOENT. */
+static void t_csops(void)
+{
+	int (*cs)(int, unsigned, void *, unsigned long) = dlsym(ANY, "csops");
+	int (*getpid_)(void) = dlsym(ANY, "getpid");
+	int (*execv_)(const char *, char *const *) = dlsym(ANY, "execv");
+	int (*kill_)(int, int) = dlsym(ANY, "kill");
+	int (*usleep_)(unsigned) = dlsym(ANY, "usleep");
+	int *(*errno_)(void) = dlsym(ANY, "__error");
+	static const char *exe = "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent";
+	unsigned char hdr[8], *buf; unsigned len = 0; int pid, r, st, i, e = 0;
+	static unsigned char big[262144];
+
+	if (!cs) { CHECK("csops: present", 0, "no csops"); return; }
+	r = cs(getpid_(), 7, big, sizeof(big)); e = *errno_();
+	CHECK("csops: an unsigned program has no entitlements (ENOENT)", r == -1 && e == 2, "r %d errno %d", r, e);
+	pid = do_fork();
+	if (pid == 0) { char *av[2] = { (char *)exe, 0 }; execv_(exe, av); do_exit(127); }
+	for (i = 0; i < 200; i++) {		/* the child is still the copy of this program until the exec is done */
+		r = cs(pid, 7, hdr, 8); e = *errno_();
+		if (r == -1 && e == 34) break;
+		usleep_(20000);
+	}
+	CHECK("csops: too small a buffer: ERANGE and the 8 byte header (magic 0xfade7171, length)", r == -1 && e == 34 && hdr[0] == 0xfa && hdr[1] == 0xde && hdr[2] == 0x71 && hdr[3] == 0x71, "r %d errno %d hdr %02x%02x%02x%02x", r, e, hdr[0], hdr[1], hdr[2], hdr[3]);
+	len = (hdr[4] << 24) | (hdr[5] << 16) | (hdr[6] << 8) | hdr[7];
+	CHECK("csops: the blob length is sane", len > 8 && len < sizeof(big), "len %u", len);
+	if (len > 8 && len < sizeof(big)) {
+		buf = big;
+		r = cs(pid, 7, buf, len); e = *errno_();
+		CHECK("csops: entitlements blob read with the right size", r == 0 && buf[0] == 0xfa && buf[8] == '<' && buf[9] == '?', "r %d errno %d", r, e);
+		CHECK("csops: the plist has an entitlement of WebContent (com.apple.private)", r == 0 && len > 40, "len %u", len);
+		P("entitlements (%u bytes): %.*s\n", len, (int)(len > 600 ? 600 : len) - 8, (char *)buf + 8);
+	}
+	r = cs(pid, 16, hdr, 8); e = *errno_();
+	CHECK("csops: the DER form answers (ERANGE with a header, or ENOENT when the file has none)", (r == -1 && (e == 34 || e == 2)) || r == 0, "r %d errno %d", r, e);
+	kill_(pid, 9); do_wait(pid, &st, 0);
+}
+
 static void t_objc(void)
 {
 	void *(*getclass)(const char *) = dlsym(ANY, "objc_getClass");
@@ -345,6 +384,7 @@ int main(int argc, char **argv)
 	t_fault();
 	t_unwind();
 	t_objc();
+	t_csops();
 	P("%d failure(s)\n", fails);
 	return fails;
 }
