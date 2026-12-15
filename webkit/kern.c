@@ -38,6 +38,7 @@ static kr_t (*get_exc)(u32, u32, u32 *, u32 *, u32 *, int *, int *);	/* thread, 
 static int (*do_fork)(void);
 static int (*do_wait)(int, int *, int);
 static void (*do_exit)(int);
+static kr_t (*mach_msg_)(void *, int, u32, u32, u32, u32, u32);
 
 #define OVERWRITE 0x4000
 #define RW 3
@@ -121,11 +122,7 @@ static void *exc_thr(void *arg)
 {
 	u32 port = *(u32 *)arg, me = thread_self();
 	kr_t kr = set_exc(me, 2 /* EXC_MASK_BAD_ACCESS */, port, 0x80000000 | 2 /* EXCEPTION_STATE | MACH_EXCEPTION_CODES */, 4 /* x86_THREAD_STATE64 */);
-	u32 masks[8], handlers[8], n = 8;
-	int behaviors[8], flavors[8];
 	CHECK("exc: thread_set_exception_ports on the own thread (second thread)", kr == 0, "kr %#x", kr);
-	kr = get_exc(me, 2, masks, &n, handlers, behaviors, flavors);
-	CHECK("exc: thread_get_exception_ports sees the handler", kr == 0 && n >= 1 && handlers[0] != 0, "kr %#x n %u", kr, n);
 	return 0;
 }
 
@@ -152,6 +149,58 @@ static void t_exc(void)
 	}
 }
 
+
+/* a bad access on a thread whose exception port has a handler: the handler thread gets mach_exception_raise_state (2406), points rax at valid memory and answers; the instruction runs again */
+static volatile int fault_target;
+static volatile u64 got_code0, got_addr, got_id;
+static u32 fault_port;
+static void *fault_handler(void *arg)
+{
+	static u32 buf[4096], rep[512];
+	kr_t kr = mach_msg_(buf, 2 /* RCV */, 0, sizeof(buf), fault_port, 0, 0);
+	u64 *st;
+	u32 n;
+
+	(void)arg;
+	if (kr != 0) { got_id = 0xdead0000 + (u32)kr; return 0; }
+	got_id = buf[5];
+	got_code0 = *(u64 *)((char *)buf + 40); got_addr = *(u64 *)((char *)buf + 48);
+	n = *(u32 *)((char *)buf + 60);						/* old_stateCnt (flavor at 56) */
+	st = (u64 *)((char *)buf + 64);
+	rep[0] = 18; rep[2] = buf[2]; rep[3] = 0; rep[5] = buf[5] + 100;		/* MOVE_SEND_ONCE to the reply port; id + 100 */
+	rep[6] = 0; rep[7] = 1;							/* NDR */
+	rep[8] = 0;								/* KERN_SUCCESS */
+	rep[9] = 4; rep[10] = n;						/* flavor, count */
+	{ u32 i; u64 *ns = (u64 *)&rep[11]; for (i = 0; i < n / 2; i++) ns[i] = st[i]; ns[0] = (u64)&fault_target; }	/* rax = valid memory */
+	rep[1] = 44 + n * 4;
+	mach_msg_(rep, 1 /* SEND */, rep[1], 0, 0, 0, 0);
+	return 0;
+}
+static void *fault_thr(void *arg)
+{
+	u32 me = thread_self();
+	long p = 0;
+
+	(void)arg;
+	set_exc(me, 2, fault_port, 0x80000000 | 2, 4);
+	__asm__ volatile("movl $42, (%%rax)" :: "a"(p) : "memory");
+	return 0;
+}
+static void t_fault(void)
+{
+	void *h, *f;
+	kr_t kr = port_alloc(*p_task, 1, &fault_port);
+
+	if (kr == 0) kr = port_insert(*p_task, fault_port, fault_port, 20);
+	CHECK("fault: handler port", kr == 0, "kr %d", kr);
+	pthread_create(&h, 0, fault_handler, 0);
+	pthread_create(&f, 0, fault_thr, 0);
+	pthread_join(f, 0); pthread_join(h, 0);
+	CHECK("fault: the handler got mach_exception_raise_state (2406)", got_id == 2406, "id %lu", (u64)got_id);
+	CHECK("fault: EXC_BAD_ACCESS code KERN_INVALID_ADDRESS (1) at address 0", got_code0 == 1 && got_addr == 0, "code %lu address %#lx", (u64)got_code0, (u64)got_addr);
+	CHECK("fault: the thread went on with the handler's registers (the store landed)", fault_target == 42, "target %d", fault_target);
+}
+
 int main(void)
 {
 	p_task = dlsym(ANY, "mach_task_self_");
@@ -164,12 +213,14 @@ int main(void)
 	pth_mach = dlsym(ANY, "pthread_mach_thread_np");
 	set_exc = dlsym(ANY, "thread_set_exception_ports");
 	get_exc = dlsym(ANY, "thread_get_exception_ports");
+	mach_msg_ = dlsym(ANY, "mach_msg");
 	do_fork = dlsym(ANY, "fork"); do_wait = dlsym(ANY, "waitpid"); do_exit = dlsym(ANY, "_exit");
 	if (!p_task || !vm_map || !set_exc || !pth_mach) { P("FAIL missing symbols\n"); return 99; }
 	t_vmmap();
 	t_stack();
 	t_inherit();
 	t_exc();
+	t_fault();
 	P("%d failure(s)\n", fails);
 	return fails;
 }

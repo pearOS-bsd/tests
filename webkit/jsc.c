@@ -34,8 +34,9 @@ static int run(void)
 	printf("context %p\n", ctx);
 	const char *src[] = { "6*7",
 	    "(function(){function f(i){return i*3+1}var s=0;for(var i=0;i<30000000;i++)s=(s+f(i))%1000003;return s})()",
-	    "var w=new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,7,5,1,1,102,0,0,10,6,1,4,0,65,42,11]);new WebAssembly.Instance(new WebAssembly.Module(w)).exports.f()" };
-	for (int i = 0; i < 3; i++) {
+	    "var w=new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,7,5,1,1,102,0,0,10,6,1,4,0,65,42,11]);new WebAssembly.Instance(new WebAssembly.Module(w)).exports.f()",
+	    "var w=new Uint8Array([0,97,115,109,1,0,0,0,1,6,1,96,1,127,1,127,3,2,1,0,5,3,1,0,1,7,5,1,1,102,0,0,10,9,1,7,0,32,0,40,2,0,11]);var f=new WebAssembly.Instance(new WebAssembly.Module(w)).exports.f;var r=[f(8)];try{f(2147483640)}catch(e){r.push(e.name)}; r[1]==='RuntimeError'?7:0" };
+	for (int i = 0; i < 4; i++) {
 		exc = 0;
 		void *v = ev(ctx, st(src[i]), 0, 0, 1, &exc);
 		if (!v) printf("test %d: exception\n", i); else printf("test %d: %g\n", i, num(ctx, v, 0)); fflush(__stdoutp);
