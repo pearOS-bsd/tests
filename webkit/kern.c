@@ -286,8 +286,44 @@ static void nsdata_work(void *a)
 	m3(getclass("NSData"), selreg("dataWithContentsOfURL:options:error:"), 0, 0, 0);
 }
 
+/* kern unw: on a libdispatch worker walk the stack with libunwind and print, for each frame, the symbol, the personality (handler) and the unwind encoding.  The frame _dispatch_client_callout is the one whose
+ * personality was garbage in wkview's death (docs/development/WEBKIT.md, section 8). */
+struct dli2 { const char *fname; void *fbase; const char *sname; void *saddr; };
+static void unw_work(void *a)
+{
+	int (*getctx)(void *) = dlsym(ANY, "unw_getcontext");
+	int (*init)(void *, void *) = dlsym(ANY, "unw_init_local");
+	int (*step)(void *) = dlsym(ANY, "unw_step");
+	int (*getinfo)(void *, void *) = dlsym(ANY, "unw_get_proc_info");
+	int (*dladdr_)(const void *, struct dli2 *) = dlsym(ANY, "dladdr");
+	static u64 ctx[1024], cur[1024], info[16];
+	int n = 0;
+
+	(void)a;
+	if (!getctx || !init || !step || !getinfo || !dladdr_) { P("unw: no libunwind symbols\n"); return; }
+	getctx(ctx); init(cur, ctx);
+	while (step(cur) > 0 && n++ < 30) {
+		struct dli2 d = { 0, 0, 0, 0 };
+		unsigned *fmt;
+
+		getinfo(cur, info);
+		fmt = (unsigned *)&info[6];
+		dladdr_((void *)info[0], &d);
+		P("  frame %2d: %s start %#lx handler %#lx encoding %#x\n", n, d.sname ? d.sname : "?", info[0], info[3], fmt[0]);
+	}
+}
+
 int main(int argc, char **argv)
 {
+	if (argc > 1 && argv[1][0] == 'u') {
+		void *(*gq)(long, unsigned long) = dlsym(ANY, "dispatch_get_global_queue");
+		void (*af)(void *, void *, void (*)(void *)) = dlsym(ANY, "dispatch_async_f");
+		unsigned (*sl)(unsigned) = dlsym(ANY, "sleep");
+
+		af(gq(0, 0), 0, unw_work);
+		sl(2);
+		return 0;
+	}
 	if (argc > 1 && argv[1][0] == 'n') { nsdata_async = argv[1][1] == 'a'; return nsdata(); }
 	p_task = dlsym(ANY, "mach_task_self_");
 	vm_map = dlsym(ANY, "mach_vm_map");
