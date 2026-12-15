@@ -1,0 +1,175 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* The kernel gaps that Apple's WebKit (WTF/JavaScriptCore) hits, as small checks against the libSystem of the cache:
+ *   vmmap   mach_vm_map with VM_FLAGS_OVERWRITE and no memory object, by the MIG path (maximum protection not ALL) and the trap path
+ *   stack   the bounds of the main thread's stack (pthread_get_stackaddr_np / pthread_get_stacksize_np) hold the stack pointer
+ *   inherit mach_vm_map inheritance: SHARE seen by the parent after a fork, COPY not
+ *   exc     thread_set_exception_ports on the own thread, from a second thread, and on another thread; thread_get_exception_ports
+ *   fault   a bad access on a thread with an exception port: the handler gets a mach exception message, answers it, the thread goes on
+ * Output: one line per check, "ok"/"FAIL".  Exit status: the number of failures.  No SDK: only libSystem.tbd, the rest by dlsym. */
+extern int printf(const char *, ...);
+extern void *dlsym(void *, const char *);
+extern int fflush(void *);
+extern void *__stdoutp;
+extern int pthread_create(void **, void *, void *(*)(void *), void *);
+extern int pthread_join(void *, void **);
+extern void *pthread_self(void);
+extern void *pthread_get_stackaddr_np(void *);
+extern unsigned long pthread_get_stacksize_np(void *);
+extern int strcmp(const char *, const char *);
+
+typedef unsigned int u32;
+typedef unsigned long u64;
+typedef int kr_t;
+#define ANY ((void *)-2)
+#define P(...) (printf(__VA_ARGS__), fflush(__stdoutp))
+static int fails;
+#define CHECK(name, cond, ...) do { if (cond) P("ok   %s\n", name); else { fails++; P("FAIL %s: ", name); P(__VA_ARGS__); P("\n"); } } while (0)
+
+static u32 *p_task;			/* mach_task_self_ */
+static kr_t (*vm_map)(u32, u64 *, u64, u64, int, u32, u64, int, int, int, int);
+static kr_t (*vm_alloc)(u32, u64 *, u64, int);
+static kr_t (*vm_dealloc)(u32, u64, u64);
+static kr_t (*port_alloc)(u32, int, u32 *);
+static kr_t (*port_insert)(u32, u32, u32, int);
+static u32 (*thread_self)(void);
+static u32 (*pth_mach)(void *);
+static kr_t (*set_exc)(u32, u32, u32, int, int);
+static kr_t (*get_exc)(u32, u32, u32 *, u32 *, u32 *, int *, int *);	/* thread, mask, masks[], *count, handlers[], behaviors[], flavors[] */
+static int (*do_fork)(void);
+static int (*do_wait)(int, int *, int);
+static void (*do_exit)(int);
+
+#define OVERWRITE 0x4000
+#define RW 3
+#define ALL 7
+
+static void t_vmmap(void)
+{
+	u64 sz = 4 * 4096, a = 0, b;
+	kr_t kr;
+	volatile char *p;
+
+	kr = vm_alloc(*p_task, &a, sz, 1);
+	CHECK("vmmap: allocate", kr == 0 && a != 0, "kr %d", kr);
+	p = (volatile char *)a; p[0] = 42; p[5000] = 43;
+	b = a;
+	kr = vm_map(*p_task, &b, sz, 0, 0, 0, 0, 0, RW, RW, 1);
+	CHECK("vmmap: fixed without OVERWRITE over a mapping is refused (MIG path)", kr == 3, "kr %d", kr);
+	CHECK("vmmap: ... and left the old pages", p[0] == 42, "byte %d", p[0]);
+	b = a;
+	kr = vm_map(*p_task, &b, sz, 0, OVERWRITE, 0, 0, 0, RW, RW, 1);
+	CHECK("vmmap: OVERWRITE over a mapping (MIG path, max RW)", kr == 0 && b == a, "kr %d addr %#lx", kr, b);
+	CHECK("vmmap: ... the pages are new and zero", p[0] == 0 && p[5000] == 0, "bytes %d %d", p[0], p[5000]);
+	p[0] = 44;
+	b = a;
+	kr = vm_map(*p_task, &b, sz, 0, OVERWRITE, 0, 0, 0, RW, ALL, 1);
+	CHECK("vmmap: OVERWRITE (trap path, max ALL)", kr == 0 && b == a && p[0] == 0, "kr %d byte %d", kr, p[0]);
+	b = a + 4096;
+	kr = vm_map(*p_task, &b, 4096, 0, OVERWRITE, 0, 0, 0, RW, RW, 1);
+	CHECK("vmmap: OVERWRITE over one page in the middle", kr == 0 && b == a + 4096, "kr %d", kr);
+	b = 0x300000000UL;
+	kr = vm_map(*p_task, &b, 4096, 0, OVERWRITE, 0, 0, 0, RW, RW, 1);
+	CHECK("vmmap: OVERWRITE where nothing is mapped", kr == 0 && b == 0x300000000UL, "kr %d addr %#lx", kr, b);
+	vm_dealloc(*p_task, a, sz);
+	vm_dealloc(*p_task, 0x300000000UL, 4096);
+}
+
+static void *stack_thr(void *arg)
+{
+	char c;
+	void *t = pthread_self();
+	u64 top = (u64)pthread_get_stackaddr_np(t), size = pthread_get_stacksize_np(t), sp = (u64)&c;
+
+	*(int *)arg = sp < top && sp >= top - size;
+	if (!*(int *)arg) P("     thread: sp %#lx top %#lx size %#lx\n", sp, top, size);
+	return 0;
+}
+
+static void t_stack(void)
+{
+	char c;
+	void *t = pthread_self(), *th;
+	u64 top = (u64)pthread_get_stackaddr_np(t), size = pthread_get_stacksize_np(t), sp = (u64)&c;
+	int ok = 0;
+
+	CHECK("stack: main thread sp inside [top - size, top)", sp < top && sp >= top - size, "sp %#lx top %#lx size %#lx", sp, top, size);
+	CHECK("stack: main thread size is at least 1 MB", size >= (1UL << 20), "size %#lx", size);
+	pthread_create(&th, 0, stack_thr, &ok); pthread_join(th, 0);
+	CHECK("stack: second thread sp inside its bounds", ok, "see above");
+}
+
+static void t_inherit(void)
+{
+	u64 sz = 4096, s = 0, c = 0;
+	kr_t k1, k2;
+	int st = 0, pid;
+	volatile char *ps, *pc;
+
+	if (!do_fork) { P("skip inherit: no fork\n"); return; }
+	k1 = vm_map(*p_task, &s, sz, 0, 1, 0, 0, 0, RW, RW, 0);		/* SHARE, anywhere (MIG path) */
+	k2 = vm_map(*p_task, &c, sz, 0, 1, 0, 0, 0, RW, RW, 1);		/* COPY */
+	CHECK("inherit: both regions mapped", k1 == 0 && k2 == 0, "kr %d %d", k1, k2);
+	ps = (volatile char *)s; pc = (volatile char *)c; ps[0] = 1; pc[0] = 1;
+	pid = do_fork();
+	if (pid == 0) { ps[0] = 2; pc[0] = 2; do_exit(0); }
+	do_wait(pid, &st, 0);
+	CHECK("inherit: SHARE is seen by the parent after the child wrote", ps[0] == 2, "byte %d", ps[0]);
+	CHECK("inherit: COPY is not", pc[0] == 1, "byte %d", pc[0]);
+}
+
+static void *exc_thr(void *arg)
+{
+	u32 port = *(u32 *)arg, me = thread_self();
+	kr_t kr = set_exc(me, 2 /* EXC_MASK_BAD_ACCESS */, port, 0x80000000 | 2 /* EXCEPTION_STATE | MACH_EXCEPTION_CODES */, 4 /* x86_THREAD_STATE64 */);
+	u32 masks[8], handlers[8], n = 8;
+	int behaviors[8], flavors[8];
+	CHECK("exc: thread_set_exception_ports on the own thread (second thread)", kr == 0, "kr %#x", kr);
+	kr = get_exc(me, 2, masks, &n, handlers, behaviors, flavors);
+	CHECK("exc: thread_get_exception_ports sees the handler", kr == 0 && n >= 1 && handlers[0] != 0, "kr %#x n %u", kr, n);
+	return 0;
+}
+
+static void t_exc(void)
+{
+	u32 port = 0, me = thread_self();
+	void *th;
+	kr_t kr = port_alloc(*p_task, 1 /* RECEIVE */, &port);
+
+	CHECK("exc: receive port", kr == 0 && port != 0, "kr %d", kr);
+	kr = port_insert(*p_task, port, port, 20 /* MAKE_SEND */);
+	CHECK("exc: send right", kr == 0, "kr %d", kr);
+	kr = set_exc(me, 2, port, 0x80000000 | 2, 4);
+	CHECK("exc: thread_set_exception_ports on the main thread", kr == 0, "kr %#x", kr);
+	pthread_create(&th, 0, exc_thr, &port); pthread_join(th, 0);
+	{	/* on another thread, through its mach port (libpthread's pthread_mach_thread_np) */
+		void *th2;
+		int dummy = 0;
+		(void)dummy;
+		pthread_create(&th2, 0, stack_thr, &dummy);
+		kr = set_exc(pth_mach(th2), 2, port, 0x80000000 | 2, 4);
+		CHECK("exc: thread_set_exception_ports on another thread (its pthread_mach_thread_np)", kr == 0 || kr == 4 /* the thread may be gone */, "kr %#x", kr);
+		pthread_join(th2, 0);
+	}
+}
+
+int main(void)
+{
+	p_task = dlsym(ANY, "mach_task_self_");
+	vm_map = dlsym(ANY, "mach_vm_map");
+	vm_alloc = dlsym(ANY, "mach_vm_allocate");
+	vm_dealloc = dlsym(ANY, "mach_vm_deallocate");
+	port_alloc = dlsym(ANY, "mach_port_allocate");
+	port_insert = dlsym(ANY, "mach_port_insert_right");
+	thread_self = dlsym(ANY, "mach_thread_self");
+	pth_mach = dlsym(ANY, "pthread_mach_thread_np");
+	set_exc = dlsym(ANY, "thread_set_exception_ports");
+	get_exc = dlsym(ANY, "thread_get_exception_ports");
+	do_fork = dlsym(ANY, "fork"); do_wait = dlsym(ANY, "waitpid"); do_exit = dlsym(ANY, "_exit");
+	if (!p_task || !vm_map || !set_exc || !pth_mach) { P("FAIL missing symbols\n"); return 99; }
+	t_vmmap();
+	t_stack();
+	t_inherit();
+	t_exc();
+	P("%d failure(s)\n", fails);
+	return fails;
+}

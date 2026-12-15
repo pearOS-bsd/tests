@@ -8,8 +8,9 @@ LD64=${LD64:-$(command -v ld64.lld || command -v ld64.lld21 || ls /usr/lib/llvm-
 [ -n "$LD64" ] || { echo "no ld64.lld" >&2; exit 1; }
 F="--target=x86_64-apple-macosx14.0 -nostdlib -fno-builtin"
 L="-arch x86_64 -platform_version macos 14.0 14.0"
-for p in jsc wkview interpose; do $CLANG $F -c "$D/$p.c" -o "$O/$p.o"; done
+for p in jsc wkview interpose kern; do $CLANG $F -c "$D/$p.c" -o "$O/$p.o"; done
 $LD64 $L -o "$O/jsc" "$O/jsc.o" "$D/libSystem.tbd"
+$LD64 $L -o "$O/kern" "$O/kern.o" "$D/libSystem.tbd"
 $LD64 $L -o "$O/wkview" "$O/wkview.o" "$D/libSystem.tbd"
 $LD64 $L -dylib -o "$O/interpose.dylib" "$O/interpose.o" "$D/libSystem.tbd"
 echo "built in $O"
