@@ -11,4 +11,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y clang lld llvm
       - run: sh webkit/build.sh
-      - run: llvm-objdump --macho --private-header webkit/out/jsc
+      - run: file webkit/out/jsc webkit/out/wkview webkit/out/interpose.dylib
