@@ -39,7 +39,14 @@ int main(void)
 	regpair(dc);
 	void *del = m0(m0(dc, sel("alloc")), sel("init")); m1(w, sel("setNavigationDelegate:"), del);
 	void *html = m1(cls("NSString"), sel("stringWithUTF8String:"), "<title>pear</title><p>hello");
-	void *nav = m2(w, sel("loadHTMLString:baseURL:"), html, 0); P("loadHTMLString -> %p\n", nav);
+	char *(*genv)(const char *) = dlsym(any, "getenv"); char *url = genv("WKURL");		/* WKURL=http://127.0.0.1:8080/ : loadRequest: instead of loadHTMLString: (the Networking service fetches it) */
+	void *nav;
+	if (url) {
+		void *u = m1(cls("NSURL"), sel("URLWithString:"), m1(cls("NSString"), sel("stringWithUTF8String:"), url));
+		nav = m1(w, sel("loadRequest:"), m1(cls("NSURLRequest"), sel("requestWithURL:"), u)); P("loadRequest %s -> %p\n", url, nav);
+	} else {
+		nav = m2(w, sel("loadHTMLString:baseURL:"), html, 0); P("loadHTMLString -> %p\n", nav);
+	}
 	for (int i = 0; i < 60; i++) runloop(*mode, 0.25, 0);
 	struct blk b = { dlsym(any, "_NSConcreteGlobalBlock"), 1 << 28, 0, js_done, &blk_desc };
 	m2(w, sel("evaluateJavaScript:completionHandler:"), m1(cls("NSString"), sel("stringWithUTF8String:"), "6*7"), &b);

@@ -271,6 +271,47 @@ static void t_csops(void)
 	kill_(pid, 9); do_wait(pid, &st, 0);
 }
 
+/* "/.nofollow/PATH": XNU's path prefix (no symbolic link in any component); WebKit's Sandbox directories are made through it */
+static void t_nofollow(void)
+{
+	int (*stat_)(const char *, void *) = dlsym(ANY, "stat");
+	int (*open_)(const char *, int, ...) = dlsym(ANY, "open");
+	int (*close_)(int) = dlsym(ANY, "close");
+	int (*mkdir_)(const char *, int) = dlsym(ANY, "mkdir");
+	int (*rmdir_)(const char *) = dlsym(ANY, "rmdir");
+	int *(*errno_)(void) = dlsym(ANY, "__error");
+	static char sb[256];
+	int r, fd;
+
+	r = stat_("/.nofollow/etc", sb);
+	CHECK("nofollow: stat of /.nofollow/etc", r == 0, "r %d errno %d", r, *errno_());
+	fd = open_("/.nofollow/etc", 0x100000 /* O_DIRECTORY */);
+	CHECK("nofollow: open of a directory through the prefix", fd >= 0, "fd %d errno %d", fd, *errno_());
+	if (fd >= 0) close_(fd);
+	rmdir_("/tmp/pear-nofollow");
+	r = mkdir_("/.nofollow/tmp/pear-nofollow", 0700);
+	CHECK("nofollow: mkdir through the prefix", r == 0, "r %d errno %d", r, *errno_());
+	r = stat_("/tmp/pear-nofollow", sb);
+	CHECK("nofollow: the directory is there without the prefix", r == 0, "r %d errno %d", r, *errno_());
+	rmdir_("/.nofollow/tmp/pear-nofollow");
+	r = stat_("/.nofollow/nonexistent-pear", sb);
+	CHECK("nofollow: a missing path is still ENOENT", r == -1 && *errno_() == 2, "r %d errno %d", r, *errno_());
+}
+
+/* pid_for_task (mach trap 46): the pid of a task port; WebContent calls it and a missing trap showed up as "Task policy set failed: 78" */
+static void t_pidfortask(void)
+{
+	int (*pft)(u32, int *) = dlsym(ANY, "pid_for_task");
+	int (*gp)(void) = dlsym(ANY, "getpid");
+	int pid = -1, kr;
+
+	if (!pft) { CHECK("pid_for_task: present", 0, "no symbol"); return; }
+	kr = pft(*p_task, &pid);
+	CHECK("pid_for_task: the own task port gives getpid()", kr == 0 && pid == gp(), "kr %d pid %d getpid %d", kr, pid, gp());
+	kr = pft(0x7777, &pid);
+	CHECK("pid_for_task: a name that is no port is an error", kr != 0, "kr %d", kr);
+}
+
 static void t_objc(void)
 {
 	void *(*getclass)(const char *) = dlsym(ANY, "objc_getClass");
@@ -385,6 +426,8 @@ int main(int argc, char **argv)
 	t_unwind();
 	t_objc();
 	t_csops();
+	t_nofollow();
+	t_pidfortask();
 	P("%d failure(s)\n", fails);
 	return fails;
 }
