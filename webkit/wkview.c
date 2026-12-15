@@ -4,6 +4,16 @@ extern int printf(const char *, ...); extern int fflush(void *); extern void *__
 extern void *dlopen(const char *, int); extern void *dlsym(void *, const char *); extern char *dlerror(void);
 typedef struct { double x, y, w, h; } R;
 #define P(...) (printf(__VA_ARGS__), fflush(__stdoutp))
+/* the navigation delegate is a class made at run time (objc_allocateClassPair) so that no SDK is needed; the completion handler of evaluateJavaScript is a global block made by hand */
+static void *(*g_sel)(const char *);
+static const char *g_cstr(void *ns);
+static void d_finish(void *self, void *cmd, void *view, void *nav) { (void)self; (void)cmd; (void)nav; P("delegate: didFinishNavigation title '%s'\n", g_cstr(((void *(*)(void *, void *))dlsym((void *)-2, "objc_msgSend"))(view, g_sel("title")))); }
+static void d_commit(void *self, void *cmd, void *view, void *nav) { (void)self; (void)cmd; (void)view; (void)nav; P("delegate: didCommitNavigation\n"); }
+static void d_fail(void *self, void *cmd, void *view, void *nav, void *err) { (void)self; (void)cmd; (void)view; (void)nav; P("delegate: fail %s\n", g_cstr(((void *(*)(void *, void *))dlsym((void *)-2, "objc_msgSend"))(err, g_sel("description")))); }
+static const char *g_cstr(void *ns) { return ns ? (const char *)((void *(*)(void *, void *))dlsym((void *)-2, "objc_msgSend"))(ns, g_sel("UTF8String")) : "(nil)"; }
+struct blk { void *isa; int flags, reserved; void (*invoke)(void *, void *, void *); void *desc; };
+static struct { unsigned long reserved, size; } blk_desc = { 0, sizeof(struct blk) };
+static void js_done(void *blk, void *result, void *err) { (void)blk; P("js result %s error %s\n", result ? g_cstr(((void *(*)(void *, void *))dlsym((void *)-2, "objc_msgSend"))(result, g_sel("description"))) : "(nil)", err ? g_cstr(((void *(*)(void *, void *))dlsym((void *)-2, "objc_msgSend"))(err, g_sel("description"))) : "(nil)"); }
 int main(void)
 {
 	const char *libs[] = { "/usr/lib/libobjc.A.dylib", "/System/Library/Frameworks/Foundation.framework/Foundation",
@@ -20,8 +30,19 @@ int main(void)
 	void *cfg = m0(m0(cls("WKWebViewConfiguration"), sel("alloc")), sel("init")); P("configuration %p\n", cfg);
 	R r = { 0, 0, 400, 300 };
 	void *w = mR(m0(cls("WKWebView"), sel("alloc")), sel("initWithFrame:configuration:"), r, cfg); P("WKWebView %p\n", w);
+	g_sel = sel;
+	void *(*allocpair)(void *, const char *, unsigned long) = dlsym(any, "objc_allocateClassPair"); void (*regpair)(void *) = dlsym(any, "objc_registerClassPair");
+	int (*addm)(void *, void *, void *, const char *) = dlsym(any, "class_addMethod");
+	void *dc = allocpair(cls("NSObject"), "PearNavDelegate", 0);
+	addm(dc, sel("webView:didFinishNavigation:"), d_finish, "v@:@@"); addm(dc, sel("webView:didCommitNavigation:"), d_commit, "v@:@@");
+	addm(dc, sel("webView:didFailNavigation:withError:"), d_fail, "v@:@@@"); addm(dc, sel("webView:didFailProvisionalNavigation:withError:"), d_fail, "v@:@@@");
+	regpair(dc);
+	void *del = m0(m0(dc, sel("alloc")), sel("init")); m1(w, sel("setNavigationDelegate:"), del);
 	void *html = m1(cls("NSString"), sel("stringWithUTF8String:"), "<title>pear</title><p>hello");
 	void *nav = m2(w, sel("loadHTMLString:baseURL:"), html, 0); P("loadHTMLString -> %p\n", nav);
+	for (int i = 0; i < 60; i++) runloop(*mode, 0.25, 0);
+	struct blk b = { dlsym(any, "_NSConcreteGlobalBlock"), 1 << 28, 0, js_done, &blk_desc };
+	m2(w, sel("evaluateJavaScript:completionHandler:"), m1(cls("NSString"), sel("stringWithUTF8String:"), "6*7"), &b);
 	for (int i = 0; i < 40; i++) runloop(*mode, 0.25, 0);
 	void *t = m0(w, sel("title")); P("title '%s' loading %d progress?\n", t ? (char *)m0(t, sel("UTF8String")) : "(nil)", (int)((long)m0(w, sel("isLoading")) & 1));
 	return 0;
