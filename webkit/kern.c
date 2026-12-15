@@ -388,6 +388,37 @@ static void t_necp(void)
 	close_(cs); close_(ls); close_(nfd);
 }
 
+static void t_scm(void)
+{
+	/* SCM_RIGHTS over a Unix socket pair (libsystem_dnssd sends the descriptor of its error socket this way: mDNSResponder said "failed to get errsd via SCM_RIGHTS") */
+	int (*spair)(int, int, int, int *) = dlsym(ANY, "socketpair");
+	long (*sendmsg_)(int, void *, int) = dlsym(ANY, "sendmsg");
+	long (*recvmsg_)(int, void *, int) = dlsym(ANY, "recvmsg");
+	int (*open_)(const char *, int, ...) = dlsym(ANY, "open");
+	int (*close_)(int) = dlsym(ANY, "close");
+	int *(*errno_)(void) = dlsym(ANY, "__error");
+	struct iov { void *base; u64 len; } iv;
+	struct mh { void *name; u32 namelen; struct iov *iov; int iovlen; void *ctl; u32 ctllen; int flags; } m;
+	struct { u32 len; int level, type; int fd; } c;
+	struct { u32 len; int level, type; int fd[2]; } rc;
+	int sv[2], fd, r;
+	char b = 'x', rb = 0;
+
+	if (!spair || !sendmsg_ || !recvmsg_ || !open_) { CHECK("scm: symbols", 0, "missing"); return; }
+	r = spair(1, 1, 0, sv);
+	fd = open_("/dev/null", 2);
+	n_set(&m, 0, sizeof(m)); n_set(&c, 0, sizeof(c));
+	iv.base = &b; iv.len = 1; m.iov = &iv; m.iovlen = 1;
+	c.len = 16; c.level = 0xffff; c.type = 1; c.fd = fd; m.ctl = &c; m.ctllen = 16;
+	r = (int)sendmsg_(sv[0], &m, 0);
+	CHECK("scm: sendmsg with SCM_RIGHTS", r == 1, "r %d errno %d", r, *errno_());
+	n_set(&m, 0, sizeof(m)); n_set(&rc, 0, sizeof(rc));
+	iv.base = &rb; iv.len = 1; m.iov = &iv; m.iovlen = 1; m.ctl = &rc; m.ctllen = sizeof(rc);
+	r = (int)recvmsg_(sv[1], &m, 0);
+	CHECK("scm: recvmsg gets the byte and the descriptor", r == 1 && rb == 'x' && m.ctllen >= 16 && rc.level == 0xffff && rc.type == 1 && rc.fd[0] > 2, "r %d ctllen %u level %#x type %d fd %d errno %d", r, m.ctllen, rc.level, rc.type, rc.fd[0], *errno_());
+	if (rc.fd[0] > 2) close_(rc.fd[0]);
+	close_(fd); close_(sv[0]); close_(sv[1]);
+}
 static void t_objc(void)
 {
 	void *(*getclass)(const char *) = dlsym(ANY, "objc_getClass");
@@ -505,6 +536,7 @@ int main(int argc, char **argv)
 	t_nofollow();
 	t_pidfortask();
 	t_necp();
+	t_scm();
 	P("%d failure(s)\n", fails);
 	return fails;
 }
