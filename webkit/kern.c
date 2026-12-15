@@ -250,7 +250,9 @@ static void t_objc(void)
 	CHECK("objc: an uncaught Objective-C exception aborts (SIGABRT)", (st & 0x7f) == 6, "status %#x (signal %d)", st, st & 0x7f);
 }
 
-/* kern nsdata: the exception that WKWebView's ShareKit raises, alone (a fork after Foundation is loaded is refused by libobjc): -[NSData initWithContentsOfURL:] with a nil URL; the program must die of SIGABRT (the check in the run: `./kern nsdata; test $? -eq 134`) */
+/* kern nsdata | nsasync: the exception that WKWebView's ShareKit raises, alone (a fork after Foundation is loaded is refused by libobjc): -[NSData initWithContentsOfURL:] with a nil URL; the program must die of SIGABRT (the check in the run: `./kern nsdata; test $? -eq 134`) */
+static void nsdata_work(void *a);
+static int nsdata_async;
 static int nsdata(void)
 {
 	void *(*getclass)(const char *) = dlsym(ANY, "objc_getClass");
@@ -261,13 +263,32 @@ static int nsdata(void)
 
 	dlo("/System/Library/Frameworks/Foundation.framework/Foundation", 2);
 	m3 = (void *(*)(void *, void *, void *, int, void *))msg;
-	m3(getclass("NSData"), selreg("dataWithContentsOfURL:options:error:"), 0, 0, 0);
+	if (nsdata_async) {		/* on a worker thread of libdispatch (the way ShareKit's block runs): the unwinder walks the worker's frames too */
+		void *(*gq)(long, unsigned long) = dlsym(ANY, "dispatch_get_global_queue");
+		void (*af)(void *, void *, void (*)(void *)) = dlsym(ANY, "dispatch_async_f");
+		unsigned (*sl)(unsigned) = dlsym(ANY, "sleep");
+
+		af(gq(0, 0), 0, nsdata_work);
+		sl(5);
+		return 0;
+	}
+	nsdata_work(0);
 	return 0;
+}
+static void nsdata_work(void *a)
+{
+	void *(*getclass)(const char *) = dlsym(ANY, "objc_getClass");
+	void *(*selreg)(const char *) = dlsym(ANY, "sel_registerName");
+	void *(*msg)(void *, void *) = dlsym(ANY, "objc_msgSend");
+	void *(*m3)(void *, void *, void *, int, void *) = (void *(*)(void *, void *, void *, int, void *))msg;
+
+	(void)a;
+	m3(getclass("NSData"), selreg("dataWithContentsOfURL:options:error:"), 0, 0, 0);
 }
 
 int main(int argc, char **argv)
 {
-	if (argc > 1 && argv[1][0] == 'n') return nsdata();
+	if (argc > 1 && argv[1][0] == 'n') { nsdata_async = argv[1][1] == 'a'; return nsdata(); }
 	p_task = dlsym(ANY, "mach_task_self_");
 	vm_map = dlsym(ANY, "mach_vm_map");
 	vm_alloc = dlsym(ANY, "mach_vm_allocate");
