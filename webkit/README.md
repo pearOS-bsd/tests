@@ -31,3 +31,8 @@ What Apple's WebKit (from the cache disk) does on pearOS.  Analysis and results:
   program written in Objective-C (WKNavigationDelegate, `evaluateJavaScript:`) prints the same lines on the Mac VM.
 * Needs on the VM: the files of `macdeps/framework-resources.sh` (XPC bundles, Resources, ShareKit's `SHKServicesOrder.plist`; `Resources` and `XPCServices` at the top of WebKit.framework and WebCore.framework
   as links or copies), `/usr/share/icu/icudt*.dat` (`macdeps/system-resources.sh`), and the three jobs of `d/darwin/webkit/launchd` with `@USER@` replaced.
+
+## Round 2 continued (2026-12-15)
+
+* `kern` now also checks `csops` entitlements (a child execs WebContent's signed executable), the `/.nofollow/` prefix and `pid_for_task` (39 checks).  Run it twice after a `kldload`: the first run hangs in `dlopen(Foundation)` (docs `WEBKIT.md` section 10).
+* `WKURL=http://127.0.0.1:8080/ sh wk.sh` makes `wkview` call `loadRequest:`; it currently ends with NSURLErrorDomain -1003 because Networking needs NECP (`necp_open`, ENOSYS).  The 8 `wk.sh` checks are for the string load; leave `WKURL` unset.
