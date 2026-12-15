@@ -201,8 +201,73 @@ static void t_fault(void)
 	CHECK("fault: the thread went on with the handler's registers (the store landed)", fault_target == 42, "target %d", fault_target);
 }
 
-int main(void)
+static void *unwind_thr(void *a)
 {
+	void *(*alloc)(unsigned long) = dlsym(ANY, "__cxa_allocate_exception");
+	void (*thr)(void *, void *, void *) = dlsym(ANY, "__cxa_throw");
+	int *e = alloc(4);
+
+	(void)a; *e = 1; thr(e, dlsym(ANY, "_ZTIi"), 0);
+	return 0;
+}
+/* an uncaught C++ exception ends the program with SIGABRT (std::terminate); a thread of the dispatch queues that throws an uncaught Objective-C exception (WKWebView's ShareKit does, when its resources are missing) died of SIGBUS inside _Unwind_RaiseException instead */
+static void t_unwind(void)
+{
+	void *(*alloc)(unsigned long) = dlsym(ANY, "__cxa_allocate_exception");
+	void (*thr)(void *, void *, void *) = dlsym(ANY, "__cxa_throw");
+	void *ti = dlsym(ANY, "_ZTIi");
+	int st = 0, pid, which;
+
+	if (!alloc || !thr || !ti || !do_fork) { P("skip unwind: no symbols\n"); return; }
+	for (which = 0; which < 2; which++) {		/* 0: on the main thread, 1: on a second thread */
+		pid = do_fork();
+		if (pid == 0) {
+			if (which == 0) { int *e = alloc(4); *e = 1; thr(e, ti, 0); }
+			else { void *t; pthread_create(&t, 0, (void *(*)(void *))unwind_thr, 0); pthread_join(t, 0); }
+			do_exit(0);
+		}
+		do_wait(pid, &st, 0);
+		CHECK(which == 0 ? "unwind: uncaught C++ exception on the main thread aborts (SIGABRT)" : "unwind: ... on a second thread aborts (SIGABRT)", (st & 0x7f) == 6, "status %#x (signal %d)", st, st & 0x7f);
+	}
+}
+
+/* an uncaught Objective-C exception (what WKWebView's ShareKit throws, with its resources missing): the personality routine of the frames is called through a slot of the cache's data: the program must end with SIGABRT, a slot that the kernel did not rebase gives a jump to a garbage address (SIGBUS) */
+static void t_objc(void)
+{
+	void *(*getclass)(const char *) = dlsym(ANY, "objc_getClass");
+	void *(*selreg)(const char *) = dlsym(ANY, "sel_registerName");
+	void *(*msg)(void *, void *) = dlsym(ANY, "objc_msgSend");
+	void (*thr)(void *) = dlsym(ANY, "objc_exception_throw");
+	void *(*dlo)(const char *, int) = dlsym(ANY, "dlopen");
+	int st = 0, pid;
+
+	if (!getclass || !selreg || !msg || !thr || !do_fork) { P("skip objc exception: no symbols\n"); return; }
+	dlo("/System/Library/Frameworks/Foundation.framework/Foundation", 2);
+	getclass = dlsym(ANY, "objc_getClass");
+	pid = do_fork();
+	if (pid == 0) { void *o = msg(msg(getclass("NSObject"), selreg("alloc")), selreg("init")); thr(o); do_exit(0); }
+	do_wait(pid, &st, 0);
+	CHECK("objc: an uncaught Objective-C exception aborts (SIGABRT)", (st & 0x7f) == 6, "status %#x (signal %d)", st, st & 0x7f);
+}
+
+/* kern nsdata: the exception that WKWebView's ShareKit raises, alone (a fork after Foundation is loaded is refused by libobjc): -[NSData initWithContentsOfURL:] with a nil URL; the program must die of SIGABRT (the check in the run: `./kern nsdata; test $? -eq 134`) */
+static int nsdata(void)
+{
+	void *(*getclass)(const char *) = dlsym(ANY, "objc_getClass");
+	void *(*selreg)(const char *) = dlsym(ANY, "sel_registerName");
+	void *(*msg)(void *, void *) = dlsym(ANY, "objc_msgSend");
+	void *(*dlo)(const char *, int) = dlsym(ANY, "dlopen");
+	void *(*m3)(void *, void *, void *, int, void *);
+
+	dlo("/System/Library/Frameworks/Foundation.framework/Foundation", 2);
+	m3 = (void *(*)(void *, void *, void *, int, void *))msg;
+	m3(getclass("NSData"), selreg("dataWithContentsOfURL:options:error:"), 0, 0, 0);
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	if (argc > 1 && argv[1][0] == 'n') return nsdata();
 	p_task = dlsym(ANY, "mach_task_self_");
 	vm_map = dlsym(ANY, "mach_vm_map");
 	vm_alloc = dlsym(ANY, "mach_vm_allocate");
@@ -221,6 +286,8 @@ int main(void)
 	t_inherit();
 	t_exc();
 	t_fault();
+	t_unwind();
+	t_objc();
 	P("%d failure(s)\n", fails);
 	return fails;
 }
