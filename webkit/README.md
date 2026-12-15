@@ -34,5 +34,12 @@ What Apple's WebKit (from the cache disk) does on pearOS.  Analysis and results:
 
 ## Round 2 continued (2026-12-15)
 
-* `kern` now also checks `csops` entitlements (a child execs WebContent's signed executable), the `/.nofollow/` prefix and `pid_for_task` (39 checks).  Run it twice after a `kldload`: the first run hangs in `dlopen(Foundation)` (docs `WEBKIT.md` section 10).
-* `WKURL=http://127.0.0.1:8080/ sh wk.sh` makes `wkview` call `loadRequest:`; it currently ends with NSURLErrorDomain -1003 because Networking needs NECP (`necp_open`, ENOSYS).  The 8 `wk.sh` checks are for the string load; leave `WKURL` unset.
+* `kern` now also checks `csops` entitlements (a child execs WebContent's signed executable), the `/.nofollow/` prefix and `pid_for_task` (39 checks).  
+* The first-run hang of `kern` after a `kldload` is fixed (round 3, see below).  `kern` has 49 checks.
+* `WKURL=1 sh wk.sh` (any value) loads a page over HTTP: `wk.sh` starts a python web server on 127.0.0.1:8080 with a page that has a name no earlier run used, `wkview` does `loadRequest:`, and the checks are: navigation returned, commit, finish, title and body of the served page, and the request in the server log (5 checks).  Without `WKURL` the 8 checks of the string load run.
+
+## Round 3 (2026-12-15)
+
+* `kern` (49 checks): `t_necp` = `necp_open`, `necp_client_action` ADD / COPY_RESULT / COPY_INTERFACE / REMOVE, and `connectx` + `EVFILT_SOCK` `NOTE_CONNECTED` on a loopback server (10 checks).
+* `run.sh` no longer needs `kern` twice: a forked child's port names are numbered above the parent's (darwinator `mach_ipc.c`), 4 of 4 first runs after a `kldload` pass.
+* Debug aids in the module: `sysctl kern.darwinator.necp_trace=1` logs every `necp_open` / `necp_client_action`; `=2` also logs every kevent change that is not a Mach port or workloop one.  The kernel message buffer overflows quickly with `kern.darwinator.debug=1` (the `lsd` directory scans), so run a loop that does `dmesg -c >> file`.

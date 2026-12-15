@@ -312,6 +312,82 @@ static void t_pidfortask(void)
 	CHECK("pid_for_task: a name that is no port is an error", kr != 0, "kr %d", kr);
 }
 
+/* NECP (necp_open, necp_client_action) and connectx + EVFILT_SOCK: what Network.framework does for a TCP connection to the loopback.  A server socket listens; a client is added with the
+ * remote endpoint, its result must say "satisfied" on an interface; connectx connects a second socket; the EVFILT_SOCK note NOTE_CONNECTED must arrive. */
+static void n_cp(void *d, const void *s, u64 n) { unsigned char *a = d; const unsigned char *b = s; while (n--) *a++ = *b++; }
+static void n_set(void *d, int c, u64 n) { unsigned char *a = d; while (n--) *a++ = (unsigned char)c; }
+static void t_necp(void)
+{
+	int (*necp_open)(int) = dlsym(ANY, "necp_open");
+	int (*necp_act)(int, u32, unsigned char *, u64, void *, u64) = dlsym(ANY, "necp_client_action");
+	int (*sock)(int, int, int) = dlsym(ANY, "socket");
+	int (*bind_)(int, void *, u32) = dlsym(ANY, "bind");
+	int (*listen_)(int, int) = dlsym(ANY, "listen");
+	int (*gsn)(int, void *, u32 *) = dlsym(ANY, "getsockname");
+	int (*connectx)(int, void *, u32, u32, void *, u32, u64 *, u32 *) = dlsym(ANY, "connectx");
+	int (*kq)(void) = dlsym(ANY, "kqueue");
+	int (*kev)(int, void *, int, void *, int, void *) = dlsym(ANY, "kevent");
+	int (*close_)(int) = dlsym(ANY, "close");
+	int *(*errno_)(void) = dlsym(ANY, "__error");
+	unsigned char id[16], buf[1536], par[64];
+	struct { unsigned char len, fam; unsigned short port; unsigned char addr[4]; unsigned char zero[8]; } sa;	/* sockaddr_in */
+	int nfd, ls, cs, r, n, k, got = 0, i;
+	u32 slen = sizeof(sa), flags = 0, ifidx = 0;
+
+	if (!necp_open || !necp_act || !sock || !connectx || !kq || !kev) { CHECK("necp: symbols", 0, "missing"); return; }
+	nfd = necp_open(0);
+	CHECK("necp_open: a descriptor", nfd >= 0, "fd %d errno %d", nfd, *errno_());
+	ls = sock(2, 1, 0);
+	n_set(&sa, 0, sizeof(sa)); sa.len = 16; sa.fam = 2; sa.addr[0] = 127; sa.addr[3] = 1;
+	bind_(ls, &sa, 16); listen_(ls, 4); gsn(ls, &sa, &slen);
+	/* parameters: TLV 201 (remote endpoint) = the sockaddr */
+	par[0] = 201; { u32 l = 16; n_cp(par + 1, &l, 4); } n_cp(par + 5, &sa, 16);
+	n_set(id, 0, 16);
+	r = necp_act(nfd, 1, id, 16, par, 21);
+	CHECK("necp ADD: a client id (UUID version 4)", r == 0 && (id[6] >> 4) == 4, "r %d errno %d id6 %#x", r, *errno_(), id[6]);
+	n = necp_act(nfd, 4, id, 16, buf, sizeof(buf));
+	for (i = 0, k = 0; n > 0 && i + 5 <= n; ) {	/* TLVs: u8 type, u32 length */
+		u32 l; n_cp(&l, buf + i + 1, 4);
+		if (buf[i] == 7 && l == 4) n_cp(&flags, buf + i + 5, 4);
+		if (buf[i] == 8 && l == 8) n_cp(&ifidx, buf + i + 9, 4);
+		i += 5 + l; k++;
+	}
+	CHECK("necp COPY_RESULT: TLVs, satisfied + flow viable (0xe0 | IPv4)", n > 0 && (flags & 0xe4) == 0xe4, "n %d flags %#x", n, flags);
+	CHECK("necp COPY_RESULT: an interface (the loopback)", ifidx != 0, "ifidx %u", ifidx);
+	{ unsigned char det[116]; u32 ix = ifidx; r = necp_act(nfd, 9, (unsigned char *)&ix, 4, det, sizeof(det));
+	  CHECK("necp COPY_INTERFACE: the name of the interface", r == 116 && det[0] != 0, "r %d name '%.8s'", r, det); }
+	r = necp_act(nfd, 2, id, 16, 0, 0);
+	CHECK("necp REMOVE", r == 0, "r %d errno %d", r, *errno_());
+	r = necp_act(nfd, 4, id, 16, buf, sizeof(buf));
+	CHECK("necp COPY_RESULT of a removed client fails", r == -1, "r %d", r);
+	/* connectx + EVFILT_SOCK */
+	cs = sock(2, 1, 0);
+	{
+		struct { u32 srcif, pad0; u64 src; u32 srclen, pad1; u64 dst; u32 dstlen, pad2; } ep;
+		struct { u64 ident; short filter; unsigned short flags; u32 fflags; long data; u64 udata; u64 ext[4]; } ke, out;
+		int q = kq(), fl = 4 /* O_NONBLOCK */;
+		int (*fcntl_)(int, int, ...) = dlsym(ANY, "fcntl");
+		u32 cid = 0;
+		struct { long sec, nsec; } ts = { 5, 0 };
+
+		fcntl_(cs, 4 /* F_SETFL */, fl);
+		n_set(&ke, 0, sizeof(ke));
+		ke.ident = cs; ke.filter = -13; ke.flags = 0x1 | 0x20 | 0x4 /* ADD | CLEAR | ENABLE */; ke.fflags = 0x180f;
+		n_set(&ep, 0, sizeof(ep)); ep.dst = (u64)&sa; ep.dstlen = 16;
+		r = kev(q, &ke, 1, 0, 0, 0);
+		CHECK("kevent: EVFILT_SOCK is accepted", r == 0, "r %d errno %d", r, *errno_());
+		r = connectx(cs, &ep, 0, 0, 0, 0, 0, &cid);
+		CHECK("connectx: connects (0, or EINPROGRESS = 36)", r == 0 || *errno_() == 36, "r %d errno %d", r, *errno_());
+		n_set(&out, 0, sizeof(out));
+		n = kev(q, 0, 0, &out, 1, &ts);
+		CHECK("kevent: EVFILT_SOCK NOTE_CONNECTED (0x800) arrives", n == 1 && out.filter == -13 && (out.fflags & 0x800), "n %d filter %d fflags %#x", n, out.filter, out.fflags);
+		got = 1;
+		close_(q);
+	}
+	(void)got;
+	close_(cs); close_(ls); close_(nfd);
+}
+
 static void t_objc(void)
 {
 	void *(*getclass)(const char *) = dlsym(ANY, "objc_getClass");
@@ -428,6 +504,7 @@ int main(int argc, char **argv)
 	t_csops();
 	t_nofollow();
 	t_pidfortask();
+	t_necp();
 	P("%d failure(s)\n", fails);
 	return fails;
 }
