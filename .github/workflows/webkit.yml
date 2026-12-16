@@ -1,0 +1,14 @@
+name: webkit probes
+on:
+  push:
+    paths: ['webkit/**', '.github/workflows/webkit.yml']
+  pull_request:
+    paths: ['webkit/**', '.github/workflows/webkit.yml']
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+      - run: sh webkit/build.sh
+      - run: file webkit/out/jsc webkit/out/wkview webkit/out/interpose.dylib
