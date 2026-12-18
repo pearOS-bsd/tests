@@ -13,7 +13,34 @@ from PIL import Image
 def near(px, want, tol=40):
     return all(abs(a - b) <= tol for a, b in zip(px[:3], want))
 
+def selftest():
+    """CI: the checks accept a good picture and reject a picture with the stray copy."""
+    import os, subprocess, tempfile
+    good = Image.new("RGB", (1280, 800), (60, 90, 140))
+    for x in range(250, 550):
+        for y in range(350, 550):
+            good.putpixel((x, y), (255, 40, 0))
+    for x in range(270, 370):
+        for y in range(470, 530):
+            good.putpixel((x, y), (10, 40, 255))
+    bad = good.copy()
+    for x in range(0, 300):
+        for y in range(600, 800):
+            bad.putpixel((x, y), (255, 40, 0))
+    d = tempfile.mkdtemp()
+    for name, im, want in (("good", good, 0), ("bad", bad, 1)):
+        p = os.path.join(d, name + ".png")
+        im.save(p)
+        r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), p, "pair"], capture_output=True, text=True)
+        print(name, "exit", r.returncode, "want", want)
+        if r.returncode != want:
+            sys.exit(1)
+    print("selftest ok")
+    sys.exit(0)
+
 def main():
+    if sys.argv[1] == "--selftest":
+        selftest()
     path = sys.argv[1]
     mode = sys.argv[2] if len(sys.argv) > 2 else "pair"
     im = Image.open(path).convert("RGB")

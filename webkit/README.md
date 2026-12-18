@@ -38,6 +38,16 @@ What Apple's WebKit (from the cache disk) does on pearOS.  Analysis and results:
 * The first-run hang of `kern` after a `kldload` is fixed (round 3, see below).  `kern` has 49 checks.
 * `WKURL=1 sh wk.sh` (any value) loads a page over HTTP: `wk.sh` starts a python web server on 127.0.0.1:8080 with a page that has a name no earlier run used, `wkview` does `loadRequest:`, and the checks are: navigation returned, commit, finish, title and body of the served page, and the request in the server log (5 checks).  Without `WKURL` the 8 checks of the string load run.
 
+## Remote layers and the page in a window (2026-12-18, `calayerhost/`)
+
+Programs for the Mac (built there with Apple's SDK, `clang -fobjc-arc -framework Cocoa -framework QuartzCore ...`, then copied to the pearOS VM; CI builds them on a macOS runner):
+
+* `ctxa` / `ctxb`: the smallest pair.  `ctxa` makes a remote CAContext (`+[CAContext remoteContextWithOptions:]`) with a red layer (blue sub-layer) and prints its `contextId`; `ctxb ID` shows it in a window through a `CALayerHost`.  `run.sh pair` starts them on the VM, `check.py SHOT.png pair` checks the picture (the layers inside the window, and no second copy of the context elsewhere: pearOS drew one at the bottom left before `SkyLight` `feat/remote-layer-host`).
+* `wkwin [seconds] [url|-] [nowin]`: a `WKWebView` in a window (a real `[NSApp run]` application: WebKit draws only for a visible, active view).  It prints the navigation delegate calls, the screens, the occlusion state, a display link's ticks, the layer tree of the view and a `requestAnimationFrame` counter read through JavaScript (60 a second on the Mac; once per 5 s on pearOS before the fixes of round 5).  Environment: `WKDELAY=n`, `WKOSLOG=1` (the process prints its own os_log lines: pearOS has no logd), `WKFEATURE=Key=0`, `WKLISTFEATURES=1` (WebKit's feature keys).  `run.sh page`, `check.py SHOT.png page`.
+* `catrace.c` (DYLD_INSERT_LIBRARIES): every CARenderServer message (ids 0x9c00..0x9e00) a process sends or receives, with its first bytes.  `xpclog.c`: every RunningBoard XPC request (`rbs_selector`) and its reply.  Both are measuring tools for the Mac.
+
+Probes that build on FreeBSD like the others: `thr` (thread names: `pthread_mach_thread_np` of the main thread is `0x103`, and another thread's `thread_suspend` through that name must not park the caller), `dltest [display]` (does a `CVDisplayLink` tick).  `DYLD_INSERT_LIBRARIES` does not work for programs that load frameworks from the cache on pearOS: dyld falls back to the disk ("slice is not valid mach-o").
+
 ## Round 3 (2026-12-15)
 
 * `kern` (49 checks): `t_necp` = `necp_open`, `necp_client_action` ADD / COPY_RESULT / COPY_INTERFACE / REMOVE, and `connectx` + `EVFILT_SOCK` `NOTE_CONNECTED` on a loopback server (10 checks).

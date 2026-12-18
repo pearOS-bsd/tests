@@ -11,4 +11,18 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y clang lld llvm
       - run: sh webkit/build.sh
-      - run: file webkit/out/jsc webkit/out/wkview webkit/out/interpose.dylib
+      - run: file webkit/out/jsc webkit/out/wkview webkit/out/thr webkit/out/dltest webkit/out/interpose.dylib
+  # the programs of the remote layer / WKWebView test (calayerhost) use Apple's SDK: they are built on a Mac
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd webkit/calayerhost
+          clang -fobjc-arc -framework Cocoa -framework QuartzCore -o /tmp/ctxa ctxa.m
+          clang -fobjc-arc -framework Cocoa -framework QuartzCore -o /tmp/ctxb ctxb.m
+          clang -fobjc-arc -Wno-deprecated-declarations -framework Cocoa -framework WebKit -framework CoreVideo -o /tmp/wkwin wkwin.m
+          clang -dynamiclib -o /tmp/libcatrace.dylib catrace.c
+          clang -dynamiclib -o /tmp/libxpclog.dylib xpclog.c
+          file /tmp/ctxa /tmp/ctxb /tmp/wkwin /tmp/libcatrace.dylib /tmp/libxpclog.dylib
+      - run: python3 webkit/calayerhost/check.py --selftest
