@@ -356,6 +356,27 @@ static void t_necp(void)
 	CHECK("necp COPY_RESULT: an interface (the loopback)", ifidx != 0, "ifidx %u", ifidx);
 	{ unsigned char det[116]; u32 ix = ifidx; r = necp_act(nfd, 9, (unsigned char *)&ix, 4, det, sizeof(det));
 	  CHECK("necp COPY_INTERFACE: the name of the interface", r == 116 && det[0] != 0, "r %d name '%.8s'", r, det); }
+	{	/* ADD_FLOW: the kernel fills registration_id and stats_addr (a zeroed block with the statistics header).  Left alone, stats_addr stayed the caller's garbage and the Networking process
+		 * wrote through it into random heap objects (the 2026-12-18 crashes of every http load).  Layout: uuid agent, uuid registration id, u16 flags, u16 count, {u32 type, u32 ver, u32 size, pad, u64 addr}. */
+		unsigned char fl[60], reg[16];
+		u32 type = 1, ver = 1, size = 128, *blk;
+		u64 pre = 0x1111111111111111ULL, addr = 0;
+
+		n_set(fl, 0, sizeof(fl)); fl[34] = 1;
+		n_cp(fl + 36, &type, 4); n_cp(fl + 40, &ver, 4); n_cp(fl + 44, &size, 4); n_cp(fl + 52, &pre, 8);
+		r = necp_act(nfd, 17, id, 16, fl, sizeof(fl));
+		n_cp(reg, fl + 16, 16); n_cp(&addr, fl + 52, 8);
+		CHECK("necp ADD_FLOW: a registration id (UUID version 4)", r == 0 && (reg[6] >> 4) == 4, "r %d errno %d reg6 %#x", r, *errno_(), reg[6]);
+		CHECK("necp ADD_FLOW: stats_addr is a block of memory, not what the caller had", addr != 0 && addr != pre, "addr %#lx", (unsigned long)addr);
+		blk = (u32 *)(unsigned long)addr;
+		CHECK("necp ADD_FLOW: the block holds the statistics header and is writable", addr != 0 && blk[0] == 1 && blk[1] == 1 && (blk[4] = 7, blk[31] = 9, blk[31] == 9), "type %u ver %u", addr ? blk[0] : 0, addr ? blk[1] : 0);
+		r = necp_act(nfd, 17, id, 16, fl, 10);
+		CHECK("necp ADD_FLOW: a buffer smaller than the header is refused", r == -1, "r %d", r);
+		r = necp_act(nfd, 18, reg, 16, 0, 0);
+		CHECK("necp REMOVE_FLOW", r == 0, "r %d errno %d", r, *errno_());
+		r = necp_act(nfd, 18, reg, 16, 0, 0);
+		CHECK("necp REMOVE_FLOW of a removed flow fails", r == -1, "r %d", r);
+	}
 	r = necp_act(nfd, 2, id, 16, 0, 0);
 	CHECK("necp REMOVE", r == 0, "r %d errno %d", r, *errno_());
 	r = necp_act(nfd, 4, id, 16, buf, sizeof(buf));

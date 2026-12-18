@@ -53,3 +53,9 @@ Probes that build on FreeBSD like the others: `thr` (thread names: `pthread_mach
 * `kern` (49 checks): `t_necp` = `necp_open`, `necp_client_action` ADD / COPY_RESULT / COPY_INTERFACE / REMOVE, and `connectx` + `EVFILT_SOCK` `NOTE_CONNECTED` on a loopback server (10 checks).
 * `run.sh` no longer needs `kern` twice: a forked child's port names are numbered above the parent's (darwinator `mach_ipc.c`), 4 of 4 first runs after a `kldload` pass.
 * Debug aids in the module: `sysctl kern.darwinator.necp_trace=1` logs every `necp_open` / `necp_client_action`; `=2` also logs every kevent change that is not a Mach port or workloop one.  The kernel message buffer overflows quickly with `kern.darwinator.debug=1` (the `lsd` directory scans), so run a loop that does `dmesg -c >> file`.
+
+## A page over the network (2026-12-18, `calayerhost/`)
+
+* `httpd.c` (FreeBSD program, `cc -o httpd httpd.c`): `httpd PORT FILE [LOG]`, every connection in its own child (WebKit's Networking process opens an idle preconnect first; a server that handles one connection at a time hangs on it).  The ISO's python and perl have no standard library.
+* `httpload.sh [URL] [SECONDS]`: one load of URL in `wkwin`, prints the delegate calls, the Networking process's exit status (0xb = SIGSEGV) and darwinator's death line; exit 0 when the page finished.  `wkwin http://127.0.0.1:8080/` fails without darwinator `fix/necp-add-flow`.
+* `jobadd.sh PLIST`: puts a launchd job plist (`com.apple.mDNSResponder.plist` of `d/darwin/mdnsresponder`, `com.apple.trustd*.plist` of `Security/launchd`) into a nullfs copy of the read-only `/usr/libexec/pearos/jobs` and restarts the stack.  `kern` checks `necp ADD_FLOW` / `REMOVE_FLOW` (`sh build.sh OUT` on Linux with clang + ld64.lld, run `OUT/kern` on the VM).
