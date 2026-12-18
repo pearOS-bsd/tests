@@ -409,6 +409,30 @@ static void t_necp(void)
 	close_(cs); close_(ls); close_(nfd);
 }
 
+/* IPPROTO_IP options of a UDP socket, Darwin's numbers (IP_RECVTTL 24, IP_RECVTOS 27, IP_DONTFRAG 28): Network.framework's UDP / QUIC sockets set them and a failure was ENOPROTOOPT */
+static void t_ipopt(void)
+{
+	int (*sock)(int, int, int) = dlsym(ANY, "socket");
+	int (*sso)(int, int, int, const void *, u32) = dlsym(ANY, "setsockopt");
+	int (*gso)(int, int, int, void *, u32 *) = dlsym(ANY, "getsockopt");
+	int (*close_)(int) = dlsym(ANY, "close");
+	int *(*errno_)(void) = dlsym(ANY, "__error");
+	int s, on = 1, v = 0, r;
+	u32 l = 4;
+
+	if (!sock || !sso || !gso) { CHECK("ip options: symbols", 0, "missing"); return; }
+	s = sock(2, 2, 0);
+	r = sso(s, 0, 28, &on, 4);
+	CHECK("setsockopt IP_DONTFRAG (28) on a UDP socket", r == 0, "r %d errno %d", r, *errno_());
+	r = gso(s, 0, 28, &v, &l);
+	CHECK("getsockopt IP_DONTFRAG reads it back", r == 0 && v != 0, "r %d v %d", r, v);
+	r = sso(s, 0, 27, &on, 4);
+	CHECK("setsockopt IP_RECVTOS (27)", r == 0, "r %d errno %d", r, *errno_());
+	r = sso(s, 0, 24, &on, 4);
+	CHECK("setsockopt IP_RECVTTL (24)", r == 0, "r %d errno %d", r, *errno_());
+	close_(s);
+}
+
 static void t_scm(void)
 {
 	/* SCM_RIGHTS over a Unix socket pair (libsystem_dnssd sends the descriptor of its error socket this way: mDNSResponder said "failed to get errsd via SCM_RIGHTS") */
@@ -557,6 +581,7 @@ int main(int argc, char **argv)
 	t_nofollow();
 	t_pidfortask();
 	t_necp();
+	t_ipopt();
 	t_scm();
 	P("%d failure(s)\n", fails);
 	return fails;
