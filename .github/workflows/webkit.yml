@@ -11,6 +11,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y clang lld llvm python3-pil
       - run: sh webkit/build.sh
+      - run: cc -Wall -o /tmp/httpd webkit/calayerhost/httpd.c
       - run: file webkit/out/jsc webkit/out/wkview webkit/out/thr webkit/out/dltest webkit/out/interpose.dylib
       - run: python3 webkit/calayerhost/check.py --selftest
   # the programs of the remote layer / WKWebView test (calayerhost) use Apple's SDK: they are built on a Mac

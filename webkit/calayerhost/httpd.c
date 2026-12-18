@@ -17,7 +17,7 @@ int
 main(int argc, char **argv)
 {
 	int s, on = 1;
-	struct sockaddr_in a = { .sin_family = AF_INET, .sin_len = sizeof(a) };
+	struct sockaddr_in a = { .sin_family = AF_INET };
 	char *body;
 	long len;
 	FILE *f;
@@ -30,6 +30,9 @@ main(int argc, char **argv)
 	fclose(f);
 	signal(SIGCHLD, SIG_IGN);
 	signal(SIGPIPE, SIG_IGN);
+#ifdef __FreeBSD__
+	a.sin_len = sizeof(a);
+#endif
 	a.sin_port = htons(atoi(argv[1]));
 	a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 	s = socket(AF_INET, SOCK_STREAM, 0);
