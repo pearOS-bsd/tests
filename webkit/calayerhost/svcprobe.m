@@ -5,6 +5,9 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <dlfcn.h>
+#include <stdlib.h>
+#include <signal.h>
+#include <execinfo.h>
 
 static void probe(const char *tag)
 {
@@ -38,8 +41,48 @@ static void probe(const char *tag)
 	fclose(f);
 }
 
+static void svc_crash(int sig, siginfo_t *si, void *uc)
+{
+	char path[128];
+	void *bt[40];
+	int n = backtrace(bt, 40);
+	snprintf(path, sizeof(path), "/tmp/svcprobe-%d.log", getpid());
+	int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+	dprintf(fd, "SIGNAL %d fault address %p\n", sig, si->si_addr);
+	backtrace_symbols_fd(bt, n, fd);
+	_exit(128 + sig);
+}
+static void (*gOrigLoadView)(id, SEL);
+static void myLoadView(id self, SEL _cmd)
+{
+	char path[128];
+	snprintf(path, sizeof(path), "/tmp/svcprobe-%d.log", getpid());
+	FILE *f = fopen(path, "a");
+	if (f) {
+		Class c = object_getClass(self);
+		fprintf(f, "loadView of %s (superclass %s, image %s): nibName %s nibBundle %s, ivar bundle via KVC %s\n", class_getName(c), class_getName(class_getSuperclass(c)), class_getImageName(c) ?: "(null)",
+			[[self performSelector:sel_registerName("nibName")] UTF8String] ?: "(nil)", [[[self performSelector:sel_registerName("nibBundle")] description] UTF8String] ?: "(nil)", "-");
+		NSBundle *nb = [self performSelector:sel_registerName("nibBundle")];
+		NSString *nn = [self performSelector:sel_registerName("nibName")];
+		fprintf(f, "pathForResource %s, URLForResource %s, resourcePath %s\n", [[nb pathForResource:nn ofType:@"nib"] UTF8String] ?: "(nil)", [[[nb URLForResource:nn withExtension:@"nib"] description] UTF8String] ?: "(nil)", [[nb resourcePath] UTF8String] ?: "(nil)");
+		fprintf(f, "preferred localizations %s, bundle localizations %s\n", [[[NSBundle preferredLocalizationsFromArray:[nb localizations]] description] UTF8String], [[[nb localizations] description] UTF8String]);
+		@try { id nib = [[NSClassFromString(@"NSNib") alloc] performSelector:sel_registerName("initWithNibNamed:bundle:") withObject:nn withObject:nb]; fprintf(f, "NSNib initWithNibNamed:bundle: -> %s\n", nib ? "ok" : "nil"); } @catch (id e) { fprintf(f, "NSNib exception %s\n", [[e description] UTF8String]); }
+		fclose(f);
+	}
+	gOrigLoadView(self, _cmd);
+}
+
 __attribute__((constructor)) static void svcprobe_init(void)
 {
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_global_queue(0, 0), ^{ probe("2 s"); });
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_global_queue(0, 0), ^{ probe("6 s"); });
+	{
+		Method m = class_getInstanceMethod(objc_getClass("NSViewController"), sel_registerName("loadView"));
+		gOrigLoadView = (void (*)(id, SEL))method_getImplementation(m);
+		method_setImplementation(m, (IMP)myLoadView);
+	}
+	{ struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_sigaction = svc_crash; sa.sa_flags = SA_SIGINFO; sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL); sigaction(SIGILL, &sa, NULL); }
+	probe("constructor");
+	for (int k = 1; k <= 12; k++) {
+		char *tag = NULL; asprintf(&tag, "%d ms", k * 250);
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, k * 250 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), ^{ probe(tag); });
+	}
 }
