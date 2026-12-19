@@ -194,6 +194,37 @@ int main(int argc, char **argv)
 			[NSFileCoordinator removeFilePresenter:p];
 		}
 
+		/* 13a the asynchronous API (NSFileAccessIntent: NSDocument uses it) */
+		{
+			NSOperationQueue *q = [NSOperationQueue new];
+			dispatch_semaphore_t done = dispatch_semaphore_create(0);
+			__block NSError *aerr = nil; __block BOOL aran = NO;
+			NSFileAccessIntent *ri = [NSFileAccessIntent readingIntentWithURL:a options:0];
+			[fc coordinateAccessWithIntents:@[ri] queue:q byAccessor:^(NSError *e) {
+				aerr = e; aran = !e && [[NSData dataWithContentsOfURL:ri.URL] length] > 0; dispatch_semaphore_signal(done);
+			}];
+			dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+			CHECK("async-read-intent", aran, "error %s", aerr.description.UTF8String);
+			NSFileAccessIntent *wi = [NSFileAccessIntent writingIntentWithURL:a options:NSFileCoordinatorWritingForReplacing];
+			aran = NO; aerr = nil;
+			[fc coordinateAccessWithIntents:@[wi] queue:q byAccessor:^(NSError *e) {
+				aerr = e; aran = !e; dispatch_semaphore_signal(done);
+			}];
+			dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+			CHECK("async-write-intent", aran, "error %s", aerr.description.UTF8String);
+		}
+
+		/* 13b reading options and the batch call */
+		err = nil; ran = NO;
+		[fc coordinateReadingItemAtURL:a options:NSFileCoordinatorReadingWithoutChanges error:&err byAccessor:^(NSURL *u) { ran = YES; }];
+		CHECK("read-without-changes", ran && !err, "ran %d error %s", ran, err.description.UTF8String);
+		err = nil; ran = NO;
+		[fc coordinateReadingItemAtURL:a options:NSFileCoordinatorReadingResolvesSymbolicLink error:&err byAccessor:^(NSURL *u) { ran = YES; }];
+		CHECK("read-resolve-symlink", ran && !err, "ran %d error %s", ran, err.description.UTF8String);
+		err = nil; ran = NO;
+		[fc prepareForReadingItemsAtURLs:@[a] options:0 writingItemsAtURLs:@[a] options:0 error:&err byAccessor:^(void (^done)(void)) { ran = YES; done(); }];
+		CHECK("prepare-batch", ran && !err, "ran %d error %s", ran, err.description.UTF8String);
+
 		/* 14 the claim is released if the accessor is slow and a cancel comes: skipped; 15 error for a writer to a missing directory still runs the accessor */
 		err = nil; ran = NO;
 		NSURL *gone = [[dir URLByAppendingPathComponent:@"nodir"] URLByAppendingPathComponent:@"x.txt"];
