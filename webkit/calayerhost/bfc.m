@@ -8,7 +8,7 @@ int main(void)
 	@autoreleasepool {
 		dlopen("/System/Library/PrivateFrameworks/FinderKit.framework/FinderKit", RTLD_NOW);
 		dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_NOW);
-		const char *names[] = { "FI_TViewController", "NSViewController", "NSString", "FI_TTagEditorViewController", NULL };
+		const char *names[] = { "FI_TViewController", "NSViewController", "NSString", "FI_TTagEditorController", "FITagEditorView", NULL };
 		for (int i = 0; names[i]; i++) {
 			Class c = objc_getClass(names[i]);
 			const char *img = c ? class_getImageName(c) : NULL;
@@ -17,12 +17,12 @@ int main(void)
 		}
 		printf("main bundle %s\n", [[[NSBundle mainBundle] description] UTF8String]);
 		{
-			Class fc = objc_getClass("FI_TViewController");
-			id o = [fc alloc];
+			Class fc = objc_getClass("FI_TTagEditorController");
+			id o = [[fc alloc] init];
 			SEL nb = sel_registerName("nibBundle");
 			printf("FI_TViewController responds to nibBundle %d, IMP %p, NSViewController's %p\n", (int)[o respondsToSelector:nb], (void *)class_getMethodImplementation(fc, nb), (void *)class_getMethodImplementation(objc_getClass("NSViewController"), nb));
 			id r = [o performSelector:nb];
-			printf("nibBundle -> %s\n", r ? [[r description] UTF8String] : "(nil)");
+			printf("nibName %s\n", [[o performSelector:sel_registerName("nibName")] UTF8String]); printf("nibBundle -> %s\n", r ? [[r description] UTF8String] : "(nil)");
 		}
 		const char *ids[] ={ "com.apple.FinderKit", "com.apple.AppKit", "com.apple.Foundation", "com.apple.finder", NULL };
 		for (int i = 0; ids[i]; i++) {
