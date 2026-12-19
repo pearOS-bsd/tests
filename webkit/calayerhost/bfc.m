@@ -16,6 +16,13 @@ int main(void)
 			printf("%s: class %p image %s bundle %s\n", names[i], (void *)c, img ? img : "(null)", b ? [[b description] UTF8String] : "(nil)");
 		}
 		printf("main bundle %s\n", [[[NSBundle mainBundle] description] UTF8String]);
+		const char *ids[] = { "com.apple.FinderKit", "com.apple.AppKit", "com.apple.Foundation", "com.apple.finder", NULL };
+		for (int i = 0; ids[i]; i++) {
+			NSBundle *b = [NSBundle bundleWithIdentifier:[NSString stringWithUTF8String:ids[i]]];
+			printf("bundleWithIdentifier %s: %s\n", ids[i], b ? [[b description] UTF8String] : "(nil)");
+		}
+		NSBundle *fk = [NSBundle bundleWithPath:@"/System/Library/PrivateFrameworks/FinderKit.framework"];
+		printf("FinderKit by path: %s, nib path %s\n", fk ? [[fk description] UTF8String] : "(nil)", [[fk pathForResource:@"TagEditorView" ofType:@"nib"] UTF8String] ?: "(nil)");
 		Dl_info d;
 		if (dladdr((void *)objc_getClass("FI_TViewController"), &d)) printf("dladdr of the class object: %s\n", d.dli_fname);
 		void *h = dlopen("/System/Library/PrivateFrameworks/FinderKit.framework/FinderKit", RTLD_NOW);
