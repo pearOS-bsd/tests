@@ -4,6 +4,7 @@
  * after, then ends the panel and quits after SECONDS.  Environment: PANEL_DIR=/path for the start directory, PANEL_OSLOG=1 prints the process's own os_log lines (pearOS has no logd).  Build on a Mac: clang -fobjc-arc -framework Cocoa openpanel.m -o openpanel */
 #import <Cocoa/Cocoa.h>
 #include <unistd.h>
+#import <objc/runtime.h>
 extern void *os_log_set_hook(uint8_t level, void (^hook)(uint8_t type, void *msg));
 extern char *os_log_copy_message_string(void *msg);
 
@@ -41,7 +42,13 @@ extern char *os_log_copy_message_string(void *msg);
 int main(int argc, char **argv)
 {
 	@autoreleasepool {
-		if (getenv("PANEL_OSLOG")) os_log_set_hook(2, ^(uint8_t t, void *m) { char *x = os_log_copy_message_string(m); if (x) { fprintf(stderr, "oslog[%u]: %s\n", t, x); free(x); } });	/* pearOS has no logd */
+		if (getenv("PANEL_OSLOG")) os_log_set_hook(2, ^(uint8_t t, void *m) { char *x = os_log_copy_message_string(m); if (x) { fprintf(stderr, "oslog[%u]: %s\n", t, x); if (getenv("PANEL_STACK") && strstr(x, "Unable")) fprintf(stderr, "STACK for the line above: %s\n", [[[NSThread callStackSymbols] description] UTF8String]); free(x); } });	/* pearOS has no logd; PANEL_STACK=1 adds the call stack of every "Unable ..." line */
+		if (getenv("PANEL_PROTO")) {		/* the class of the Protocol objects (BoardServices checks isKindOfClass: of BSObjCProtocolClass) */
+			Protocol *p = objc_getProtocol("NSObject"); Class pc = objc_getClass("Protocol");
+			id po = (id)p; Class isa = object_getClass(po); BOOL kind = [po isKindOfClass:pc];
+			printf("PROTO NSObject isa %s (%s) Protocol class %s isKindOfClass %d\n", class_getName(isa), isa == pc ? "same" : "different", class_getName(pc), (int)kind);
+			fflush(stdout);
+		}
 		NSApplication *app = [NSApplication sharedApplication];
 		D *d = [D new];
 		d.seconds = argc > 1 ? atoi(argv[1]) : 30;
