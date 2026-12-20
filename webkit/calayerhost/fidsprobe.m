@@ -6,6 +6,8 @@
 #import <objc/message.h>
 #include <dlfcn.h>
 #include <sys/stat.h>
+extern void *os_log_set_hook(uint8_t level, void (^hook)(uint8_t type, void *msg));
+extern char *os_log_copy_message_string(void *msg);
 
 static void probe(NSURL *u)
 {
@@ -34,6 +36,7 @@ int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		dlopen("/System/Library/PrivateFrameworks/DesktopServicesPriv.framework/DesktopServicesPriv", RTLD_NOW);
+		os_log_set_hook(0, ^(uint8_t t, void *m) { char *x = os_log_copy_message_string(m); if (x) { printf("oslog[%u]: %s\n", t, x); fflush(stdout); free(x); } });	/* the process's own os_log lines (pearOS has no logd) */
 		void *h = dlopen("/System/Library/PrivateFrameworks/DesktopServicesPriv.framework/DesktopServicesPriv", RTLD_NOW);
 		void (*open_)(void) = dlsym(h, "NodeContextOpen");
 		printf("NodeContextOpen %p\n", open_);

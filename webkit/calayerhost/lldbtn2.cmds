@@ -1,0 +1,7 @@
+command script import /tmp/lldbtn2.py
+settings set target.run-args /dev
+breakpoint set -n probe
+run
+script lldbtn2.setup2()
+continue
+quit
