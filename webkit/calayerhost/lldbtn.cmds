@@ -1,0 +1,3 @@
+command script import /tmp/lldbtn.py
+script lldbtn.setup2()
+continue
