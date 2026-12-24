@@ -62,6 +62,7 @@ joined(Presenter *p)
 int main(int argc, char **argv)
 {
 	@autoreleasepool {
+		setvbuf(stdout, NULL, _IOLBF, 0);
 		if (argc >= 4 && !strcmp(argv[1], "child")) {
 			NSURL *f = [[NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[2]] isDirectory:YES] URLByAppendingPathComponent:[NSString stringWithUTF8String:argv[3]]];
 			NSError *e = nil;
