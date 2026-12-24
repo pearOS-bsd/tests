@@ -1,0 +1,17 @@
+name: filecoordination
+on:
+  push:
+    paths: ['filecoordination/fctest.m', '.github/workflows/filecoordination.yml']
+  pull_request:
+    paths: ['filecoordination/fctest.m', '.github/workflows/filecoordination.yml']
+jobs:
+  # the baseline of the differential test: the same program, against the Mac's own filecoordinationd
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run against macOS
+        run: |
+          clang -fobjc-arc -framework Foundation -o fctest filecoordination/fctest.m
+          ./fctest
