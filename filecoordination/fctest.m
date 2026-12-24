@@ -1,9 +1,14 @@
 /* fctest: NSFileCoordinator against com.apple.FileCoordination (the real filecoordinationd on a Mac, or ours on pearOS).
  *   fctest [DIR]            runs the checks, prints "ok NAME" / "FAIL NAME ..." lines, exit status = number of failures
  *   fctest child DIR FILE   (internal) writes DIR/FILE under a coordinated write and exits: a second process
+ *   fctest hold DIR FILE    (internal) takes a coordinated write of DIR/FILE, makes DIR/held, keeps it 2 s
+ *   fctest publish DIR FILE (internal) publishes a file NSProgress for DIR/FILE for 3 s
+ *   fctest dataless FILE    a coordinated read of FILE (a dataless one: the kernel asks filecoordinationd), prints what the accessor and read(2) got
  * Build (Mac: clang -fobjc-arc -framework Foundation -o fctest fctest.m; pearOS: tests/filecoordination/build.sh).
  * Our code (BSD-2-Clause). */
 #import <Foundation/Foundation.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 static int failures;
 #define CHECK(name, cond, ...) do { if (cond) printf("ok %s\n", name); else { failures++; printf("FAIL %s ", name); printf("" __VA_ARGS__); printf("\n"); } fflush(stdout); } while (0)
@@ -66,6 +71,43 @@ int main(int argc, char **argv)
 				did = [@"from the child process\n" writeToURL:u atomically:NO encoding:NSUTF8StringEncoding error:NULL];
 			}];
 			return e || !did ? 1 : 0;
+		}
+		if (argc >= 4 && !strcmp(argv[1], "hold")) {
+			NSString *d = [NSString stringWithUTF8String:argv[2]];
+			NSURL *f = [NSURL fileURLWithPath:[d stringByAppendingPathComponent:[NSString stringWithUTF8String:argv[3]]]];
+
+			[[[NSFileCoordinator alloc] initWithFilePresenter:nil] coordinateWritingItemAtURL:f options:0 error:NULL byAccessor:^(NSURL *u) {
+				[@"" writeToFile:[d stringByAppendingPathComponent:@"held"] atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+				usleep(2000000);
+				[@"held\n" writeToURL:u atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+			}];
+			return 0;
+		}
+		if (argc >= 4 && !strcmp(argv[1], "publish")) {
+			NSURL *f = [NSURL fileURLWithPath:[[NSString stringWithUTF8String:argv[2]] stringByAppendingPathComponent:[NSString stringWithUTF8String:argv[3]]]];
+			NSProgress *p = [[NSProgress alloc] initWithParent:nil userInfo:@{NSProgressFileURLKey: f, NSProgressFileOperationKindKey: NSProgressFileOperationKindDownloading}];
+
+			p.kind = NSProgressKindFile; p.totalUnitCount = 100; p.completedUnitCount = 25;
+			[p publish];
+			[[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:3]];
+			[p unpublish];
+			[[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
+			return 0;
+		}
+		if (argc >= 3 && !strcmp(argv[1], "dataless")) {
+			NSError *e = nil;
+			__block int ran = 0, got = 0;
+
+			[[[NSFileCoordinator alloc] initWithFilePresenter:nil] coordinateReadingItemAtURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[2]]] options:0 error:&e byAccessor:^(NSURL *u) {
+				char b[8];
+				int fd = open(u.fileSystemRepresentation, O_RDONLY);
+
+				ran = 1;
+				got = fd < 0 || read(fd, b, sizeof(b)) < 0 ? errno : 0;
+				close(fd);
+			}];
+			printf("accessor %d read-errno %d error %s %ld\n", ran, got, e ? e.domain.UTF8String : "-", (long)e.code);
+			return 0;
 		}
 		NSString *base = argc > 1 ? [NSString stringWithUTF8String:argv[1]] : [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"fctest.%d", getpid()]];
 		NSFileManager *fm = [NSFileManager defaultManager];
@@ -180,7 +222,7 @@ int main(int argc, char **argv)
 			NSTask *t = [NSTask new];
 			t.executableURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[0]]];
 			t.arguments = @[@"child", base, @"child.txt"];
-			[t launchAndReturnError:NULL];
+			{ NSError *le = nil; if (![t launchAndReturnError:&le]) printf("launch: %s\n", le.description.UTF8String); }
 			[t waitUntilExit];
 			BOOL seen = NO;
 			for (int i = 0; i < 25 && !seen; i++) { for (NSString *e in [p snapshot]) if ([e hasSuffix:@"child.txt"]) seen = YES; if (!seen) usleep(200000); }
@@ -230,6 +272,64 @@ int main(int argc, char **argv)
 		NSURL *gone = [[dir URLByAppendingPathComponent:@"nodir"] URLByAppendingPathComponent:@"x.txt"];
 		[fc coordinateWritingItemAtURL:gone options:0 error:&err byAccessor:^(NSURL *u) { ran = YES; }];
 		CHECK("write-missing-path-runs", ran && !err, "ran %d error %s", ran, err.description.UTF8String);
+
+		/* 16 a presenter of a file hears of a coordinated move, and is asked to save before a reader */
+		{
+			NSURL *m = [dir URLByAppendingPathComponent:@"m.txt"], *m2 = [dir URLByAppendingPathComponent:@"m2.txt"];
+			[@"m\n" writeToURL:m atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+			Presenter *mp = [[Presenter alloc] initWithURL:m];
+			[NSFileCoordinator addFilePresenter:mp];
+			[[[NSFileCoordinator alloc] initWithFilePresenter:nil] coordinateReadingItemAtURL:m options:0 error:NULL byAccessor:^(NSURL *u) {}];
+			CHECK("presenter-asked-to-save", [mp waitFor:@"save" seconds:5], "events: %s", joined(mp).UTF8String);
+			NSFileCoordinator *mc = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+			[mc coordinateWritingItemAtURL:m options:NSFileCoordinatorWritingForMoving writingItemAtURL:m2 options:NSFileCoordinatorWritingForReplacing error:NULL byAccessor:^(NSURL *from, NSURL *to) {
+				[fm moveItemAtURL:from toURL:to error:NULL];
+				[mc itemAtURL:from didMoveToURL:to];
+			}];
+			CHECK("presenter-hears-move", [mp waitFor:@"didMove m2.txt" seconds:5], "events: %s", joined(mp).UTF8String);
+			[NSFileCoordinator removeFilePresenter:mp];
+		}
+
+		/* 17 another process holds a write claim: our read waits for it; a cancelled claim ends with NSUserCancelledError */
+		{
+			NSTask *t = [NSTask new];
+			NSString *held = [base stringByAppendingPathComponent:@"held"];
+			t.executableURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[0]]];
+			t.arguments = @[@"hold", base, @"h.txt"];
+			{ NSError *le = nil; if (![t launchAndReturnError:&le]) printf("launch: %s\n", le.description.UTF8String); }
+			for (int i = 0; i < 100 && ![fm fileExistsAtPath:held]; i++) usleep(50000);
+			NSURL *h = [dir URLByAppendingPathComponent:@"h.txt"];
+			NSFileCoordinator *cc = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), ^{ [cc cancel]; });
+			err = nil; ran = NO;
+			[cc coordinateReadingItemAtURL:h options:0 error:&err byAccessor:^(NSURL *u) { ran = YES; }];
+			CHECK("cancel-waiting-claim", !ran && err.code == NSUserCancelledError, "ran %d error %s", ran, err.description.UTF8String);
+			__block NSString *seen = nil;
+			err = nil;
+			[fc coordinateReadingItemAtURL:h options:0 error:&err byAccessor:^(NSURL *u) { seen = [NSString stringWithContentsOfURL:u encoding:NSUTF8StringEncoding error:NULL]; }];
+			CHECK("reader-waits-for-other-process", [seen isEqualToString:@"held\n"] && !err, "read %s error %s", seen.UTF8String, err.description.UTF8String);
+			[t waitUntilExit];
+		}
+
+		/* 18 NSProgress of another process reaches a subscriber of the file, and goes away with it (com.apple.ProgressReporting) */
+		{
+			NSURL *g = [dir URLByAppendingPathComponent:@"g.bin"];
+			[@"g" writeToURL:g atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+			__block double frac = -1; __block BOOL gone = NO;
+			id sub = [NSProgress addSubscriberForFileURL:g withPublishingHandler:^NSProgressUnpublishingHandler(NSProgress *p) {
+				frac = p.fractionCompleted;
+				return ^{ gone = YES; };
+			}];
+			NSTask *t = [NSTask new];
+			t.executableURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[0]]];
+			t.arguments = @[@"publish", base, @"g.bin"];
+			{ NSError *le = nil; if (![t launchAndReturnError:&le]) printf("launch: %s\n", le.description.UTF8String); }
+			for (int i = 0; i < 100 && !gone; i++) [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+			CHECK("progress-published", frac == 0.25, "fraction %f", frac);
+			CHECK("progress-unpublished", gone, "no unpublishing");
+			[NSProgress removeSubscriber:sub];
+			[t waitUntilExit];
+		}
 
 		[fm removeItemAtPath:base error:NULL];
 		printf("%d failure(s)\n", failures);
