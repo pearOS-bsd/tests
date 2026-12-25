@@ -6,8 +6,8 @@ if ! mount | grep -q "on $J "; then
 	mount -t nullfs /root/jobs $J
 fi
 cp "$1" /root/jobs/
-service wsbsd_macstack stop > /dev/null 2>&1
-(service wsbsd_macstack onestart > /root/pf/ms.log 2>&1 < /dev/null &)
+/usr/libexec/pearos/boot/wsbsd_macstack onestop > /dev/null 2>&1
+(/usr/libexec/pearos/boot/wsbsd_macstack onestart > /root/pf/ms.log 2>&1 < /dev/null &)
 sleep 50
 pgrep -x launchd
 ls /root/jobs | grep -i dnssd\\\|mdns
